@@ -848,3 +848,12 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   port 16.4 against 8.2 kPa (−6.0 dB), out −4.7 dB. Real silenced road cars drop 10–14 dB(A) on a lift: either the
   model overstates the pumped pulse or the fired cycle lacks sound above 1 kHz (the single's exhaust alone holds
   −30 dB re its 150–500 Hz band at 1–2 kHz). Not settled without a measured motored port trace.
+- **Where the overrun's sound sits at the port (2026-11-28, `xport_probe` signal dump, every source but the tails
+  off, held, Reference fidelity)**: exhaust port gauge pressure per band 20–150 / 150–500 / 500–1k / 1–2k / 2–4k /
+  4–8k Hz, dB re 1 Pa², full | closed: V8 cross-plane 5000 rpm 83.2 / 79.8 / 59.5 / 56.1 / 50.6 / 45.8 | 77.8 / 81.3
+  / 62.2 / 53.6 / 48.7 / 42.0; single 5600 rpm 75.9 / 67.9 / 54.7 / 42.7 / 35.7 / 24.6 | 67.2 / 68.0 / 50.4 / 35.9 /
+  22.8 / 12.2. Only the band under 150 Hz follows the load (−5 to −9 dB); from 150 Hz to 1 kHz, the A-weighted
+  heart of these engines, the overrun port pulse is as strong as the fired one or stronger. At the tail, A-weighted,
+  the exhaust alone: V8 cross-plane −52.6 full, −52.3 closed (−0.3 dB, the closed louder), single +1.6. The real
+  Pantera's road V8 drops its harmonics above the first by 3–17 dB on a decel (entry 2026-11-25). A measured
+  motored or closed-throttle port trace decides whether the model's backflow at EVO and overlap is too sharp.
