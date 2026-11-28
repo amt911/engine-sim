@@ -78,6 +78,9 @@ pub struct VehicleDef {
     /// the head radiates into it ([`crate::engine_bay`]). Like every field, files without it take
     /// the default car's (a road car's bay).
     pub engine_bay: Option<crate::engine_bay::EngineBay>,
+    /// The roof's height above the ground, m: with the engine in a bay the body screens it from
+    /// an ear behind the car ([`crate::listener::Listener::with_body`]). 0: no screen.
+    pub body_height_m: f64,
     /// First torsional mode of the driveline in first gear ("shuffle"), Hz: the half-shafts,
     /// tyres and clutch damper are a spring between the crank and the car, 2–7 Hz on road cars
     /// (Farshidianfar et al., *Int. J. Heavy Vehicle Systems*, 2002; 1–10 Hz by gear and
@@ -113,6 +116,8 @@ impl VehicleDef {
             shift_time_s: 0.0,
             // the engine sits ahead of a rear-side silencer's tip (ESTIMATE)
             engine_ahead_m: 0.9,
+            // roof: no body round the engine
+            body_height_m: 0.0,
             engine_bay: None,
             shuffle_hz: 3.5,
             shuffle_damping: 0.15,
@@ -138,6 +143,9 @@ impl VehicleDef {
             shift_time_s: 0.0,
             // front engine over the front axle: 2.6 m wheelbase + 0.8 m rear overhang (ESTIMATE)
             engine_ahead_m: 3.4,
+            // no screen: the user hears the engine, not a car hiding it ("es solo un motor",
+            // 2026-11-16; off again 2026-11-27). The roof, for a user's own car: ESTIMATE, a compact hatchback's (1.45 m)
+            body_height_m: 0.0,
             engine_bay: Some(crate::engine_bay::EngineBay::default()),
             shuffle_hz: 3.5,
             shuffle_damping: 0.15,
@@ -165,6 +173,9 @@ impl VehicleDef {
             shift_time_s: 0.0,
             // front engine over the front axle: 2.7 m wheelbase + 0.9 m rear overhang (ESTIMATE)
             engine_ahead_m: 3.6,
+            // no screen: the user hears the engine, not a car hiding it ("es solo un motor",
+            // 2026-11-16; off again 2026-11-27). The roof, for a user's own car: Honda's published 1434 mm (1.434 m)
+            body_height_m: 0.0,
             engine_bay: Some(crate::engine_bay::EngineBay::default()),
             shuffle_hz: 3.5,
             shuffle_damping: 0.15,
@@ -194,6 +205,9 @@ impl VehicleDef {
             shift_time_s: 0.2,
             // front-mid engine ~0.35 m behind the front axle: 0.96 m rear overhang + 2.605 m wheelbase − 0.35 m (Lexus GB, 2009-10-21; the 0.35 m an ESTIMATE)
             engine_ahead_m: 3.2,
+            // no screen: the user hears the engine, not a car hiding it ("es solo un motor",
+            // 2026-11-16; off again 2026-11-27). The roof, for a user's own car: Lexus' published 1220 mm (1.22 m)
+            body_height_m: 0.0,
             engine_bay: Some(crate::engine_bay::EngineBay::default()),
             shuffle_hz: 3.5,
             shuffle_damping: 0.15,
@@ -220,6 +234,9 @@ impl VehicleDef {
             shift_time_s: 0.0,
             // mid engine, its centre ~0.7 m ahead of the rear axle, ~1.0 m rear overhang (ESTIMATE)
             engine_ahead_m: 1.7,
+            // no screen: the user hears the engine, not a car hiding it ("es solo un motor",
+            // 2026-11-16; off again 2026-11-27). The roof, for a user's own car: ESTIMATE, a mid-engined V8 coupé's (1.21 m)
+            body_height_m: 0.0,
             engine_bay: Some(crate::engine_bay::EngineBay::default()),
             shuffle_hz: 3.5,
             shuffle_damping: 0.15,
@@ -246,6 +263,9 @@ impl VehicleDef {
             shift_time_s: 0.0,
             // front-mid engine just behind the front axle: ~2.69 m wheelbase + ~1.0 m rear overhang − 0.2 m (ESTIMATE)
             engine_ahead_m: 3.5,
+            // no screen: the user hears the engine, not a car hiding it ("es solo un motor",
+            // 2026-11-16; off again 2026-11-27). The roof, for a user's own car: ESTIMATE, a front-engined V8 sports car's (1.24 m)
+            body_height_m: 0.0,
             engine_bay: Some(crate::engine_bay::EngineBay::default()),
             shuffle_hz: 3.5,
             shuffle_damping: 0.15,
@@ -537,6 +557,8 @@ mod tests {
             max_brake_decel_m_s2: 9.0,
             shift_time_s: 0.0,
             engine_ahead_m: 0.0,
+            // roof: no screen
+            body_height_m: 0.0,
             engine_bay: None,
             shuffle_hz: 3.5,
             shuffle_damping: 0.15,
