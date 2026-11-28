@@ -830,3 +830,21 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   −54.7 vs −43.9, LFA −39 vs −32 dBFS(A)): unscreened, the LFA's low-mid wind reads −13.7 (bound −18.4,
   screened −19.6); without the mechanism −17.4, without the block −15.2, ear at 1.6 m −13.7 — the mechanism's
   noise between the orders is most of it (the exhaust alone ≈ −22).
+- **Flow noise behind the silencers does not restore the load (2026-11-28, `scratch-refs/ovr/fit`, held renders,
+  `spectral_gate`)**: a broadband source at each tail per Davies & Holland 2001 (JSV 239(4); 25–30 mW at M 0.2,
+  flat to Strouhal 0.5, a two-pole fall above), one power for every engine, tried at Davies' level and 5 and
+  10 dB under it (patch kept as `ovr/fit/tailflow.patch`, not merged). Load at the mid speed (full over closed,
+  dB(A)), at the three levels: single +1.4 / +1.4 / +1.3, V8 cross-plane +3.8 / +2.7 / +2.3 (no source +2.0).
+  The low-mid wind rises on every engine at every level: 10 dB under Davies the K20C1 already reads −8.2 (no
+  source −9.1, bound −9.0); at Davies' level the I4s read −3.3 to −6.1 and the LFA −12.0. Below the St 0.5
+  corner the source lands in 150 Hz–2 kHz, where the real recordings hold little noise between the orders. So
+  no single power raises the load within the real recordings' wind; the user dropped it (2026-11-28) and waits
+  for measured closed-throttle exhaust pressure (Winterbone & Pearson) before touching the overrun.
+- **The single's overrun pulse is nearly as strong as its fired one (2026-11-28, `xport_probe`, held 5600 rpm,
+  Reference fidelity)**: exhaust port gauge pressure rms 42.8 kPa at full throttle, 33.8 kPa closed (−2.0 dB; min
+  −50.7 kPa, max +109 kPa closed, peak cylinder 447 kPa, so no firing). At EVO the cylinder sits under the
+  exhaust, gas flows back in, and the piston then pushes the full displacement out again. The tail follows (out
+  rms −1.7 dB); with every other source off the single's load is +1.6 dB(A). Same probe, V8 cross-plane 5000 rpm:
+  port 16.4 against 8.2 kPa (−6.0 dB), out −4.7 dB. Real silenced road cars drop 10–14 dB(A) on a lift: either the
+  model overstates the pumped pulse or the fired cycle lacks sound above 1 kHz (the single's exhaust alone holds
+  −30 dB re its 150–500 Hz band at 1–2 kHz). Not settled without a measured motored port trace.
