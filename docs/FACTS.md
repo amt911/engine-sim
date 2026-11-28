@@ -905,3 +905,19 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   at −7 to −13 dB below its loudest band, carries ≈ 0.1 W. Perforate edges and tail jets cannot supply that; the
   treble of a loud exhaust has to come from its pulses (their fronts steepening, Blair's first source). Measured
   pipe pressure traces (Winterbone & Pearson) decide whether the model's pulses steepen as much as real ones.
+- **The FV pipe steepens a measured exhaust pulse as the real pipe does (2026-11-28, `qub_probe`, an untracked
+  example; `scratch-refs/ovr/qub`)**: Blair, *Design and Simulation of Four-Stroke Engines* (1999), §2.19.2,
+  Figs. 2.26 and 2.28–2.30. The QUB single-pulse rig: a 912 cm³ cylinder of air at 1.5 bar, 293 K empties through
+  a 25 mm port, opened and shut in 0.008 s by a slider with a 25 mm hole. The pipe is 5.901 m of 25 mm, open at the
+  end, with stations at 0.317 m and 3.691 m (Fig. 2.26). The probe uses `fv::Pipe1d` with no friction and a
+  quasi-steady nozzle at Cd 0.72 (a guess, Fig. 2.27a was not read). It ends at a cylinder mass ratio of 0.865;
+  Blair measured 0.866. Measured traces digitised from the figure pages (1 px ≈ 22 µs in Fig. 2.28, 0.13 ms in
+  Fig. 2.30):
+  - Station 1: measured 1.0 → 1.31 in ≈ 2 ms (10–90 %, from 1.2 ms); model 1.96 ms, peak 1.287 (measured
+    1.308), ≈ 0.15 ms later.
+  - Station 2, measured: 1.03 → 1.20 in ≲ 0.25 ms (the figure's resolution) and 1.03 → 1.26 in ≈ 0.4–0.5 ms.
+  - Station 2, model: 0.18 / 0.60 ms at Cd 0.72 and 0.12 / 0.44 ms at Cd 0.80; 1 cm and 2.5 mm cells agree.
+  Blair: "a shock did not develop", and the model forms none either. So the solver does not under-steepen. If real
+  exhausts hold more 2–8 kHz than the model's, the difference lies in the pulse leaving the port (its amplitude
+  and rise), not in the pipe. Measured engine port traces (Winterbone & Pearson) are still needed for that.
+  Without friction the model's reflected trough at station 1 reads 0.62; measured ≈ 0.75.
