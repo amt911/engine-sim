@@ -857,3 +857,16 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   the exhaust alone: V8 cross-plane −52.6 full, −52.3 closed (−0.3 dB, the closed louder), single +1.6. The real
   Pantera's road V8 drops its harmonics above the first by 3–17 dB on a decel (entry 2026-11-25). A measured
   motored or closed-throttle port trace decides whether the model's backflow at EVO and overlap is too sharp.
+- **Why the branch sounds worse than main by ear (2026-11-28, user on the gears clips: LFA "fatal", Honda "mucho
+  viento", both V8s bad, rotaries without their "brap"; `scratch-refs/ovr/df`, bisects on held full-load renders)**:
+  every petrol preset loses 6–25 dB at 8–16 kHz against main (diesels and the 13B barely move). First cause,
+  3f9f2e6 (the waveguide valve sends the wave at the wave's own density): RENESIS 4–8 kHz −13.7 → −38.8, K20A
+  8–16 kHz −12.4 → −22.7, V8 cross-plane −3.4 → −16.6. Main's treble was the shock fronts of pulses 2.6 times too
+  big. Second, for the LFA, a69baa0 (its ten trumpets draw from the surge tank): −29.5 → −41.2 dB(A) at 8200 rpm;
+  main's LFA was loud and bright through open trumpets the real car does not have. Against the engines' own
+  recordings (band levels re the loudest band, gears clips): the K20A's 8–16 kHz now reads −21.5 (refs ≈ −21, main
+  −9.9), but the LFA lacks 6–16 dB at 2–16 kHz (4–8 kHz −22.5, refs −7…−13) and the RENESIS 20–30 dB at 2–8 kHz
+  (4–8 kHz −40.5, refs ≈ −12; main lacked 2–4 kHz too). The RENESIS exhaust alone, mufflers replaced by pipe,
+  still holds 2–4 / 4–8 kHz at −27 / −37 dB re its 150–500 Hz: the source, not the silencers, lacks the treble.
+  Finer FV cells (1 cm → 2.5 mm) add 9 dB at 8–16 kHz at the port but nothing at the tail. Each correction is
+  physics; what they exposed is a missing real source of 2–8 kHz, not found yet.
