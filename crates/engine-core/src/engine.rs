@@ -11094,6 +11094,36 @@ mod tests {
     }
 
     #[test]
+    fn no_built_in_hides_its_engine_behind_a_body() {
+        // the user heard the engine screened by the car's body and rejected it twice: "es solo un
+        // motor" (2026-11-16), and chose to take the screen off again on 2026-11-27, when the ear by
+        // the tails behind a screened bay left only the exhaust and K20C1, RENESIS and both V8s
+        // lost physgate's load or crescendo (K20C1 5200 rpm full over closed +7.9 dB(A) unscreened,
+        // +2.3 screened, +8.4 with the screen off; FACTS). The screen stays for a user's own car.
+        for def in [
+            EngineDef::single(),
+            EngineDef::inline4(),
+            EngineDef::honda_k20a(),
+            EngineDef::honda_k20a_tuned(),
+            EngineDef::honda_k20c1(),
+            EngineDef::subaru_ej25(),
+            EngineDef::mazda_renesis(),
+            EngineDef::mazda_13b_bridgeport(),
+            EngineDef::lfa_v10(),
+            EngineDef::flatplane_v8(),
+            EngineDef::crossplane_v8(),
+            EngineDef::vw_sdi(),
+            EngineDef::vw_tdi(),
+        ] {
+            assert_eq!(
+                def.vehicle.body_height_m, 0.0,
+                "{}: its body screens the engine",
+                def.name
+            );
+        }
+    }
+
+    #[test]
     fn the_body_screens_the_engines_own_noise_and_not_its_intake() {
         // the intake alone sounds the same with the car's body as without it; the block's
         // impacts (their 0.5–3 kHz, where Maekawa's loss over the roof's rear edge is several

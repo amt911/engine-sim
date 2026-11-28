@@ -820,3 +820,13 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   the listener's ear and 15° to either side (`ear{deg}_held_*` renders, `engine-ear{deg}.yaml`), the deficit at the
   listener. Main `b2` +5.0 (listener +6.3), the sin¹ cam `cam6` +3.1 (listener +2.3): both PASS; the ear's
   failures keep failing on their holes at the listener (tapado deficit 2.64, fatal 2.92 > 2.0).
+- **The body screen hid the load (2026-11-27/28, `scratch-refs/ovr/load`, held renders, physgate three ears)**:
+  with the ear by the tails (3e8fde4) the body screen (0ff3e4c) hid the block and mechanism, the sources that
+  follow the load: K20C1 5200 rpm full over closed main `m6204` +7.9 dB(A), screened `cam6` +2.3, ear at 1.6 m
+  +6.8, no screen +8.4; K20C1, RENESIS and both V8s failed physgate only on the branch. User: screen off on every
+  preset (`body_height_m` 0, "es solo un motor"). Off (`nob`): physgate passes but on single, V8 cross-plane
+  (load +1.3 / +2.0; main +3.6 / +5.4), VW SDI and 13B (as on main); the single's loss is not the ear (1.6 m:
+  +1.3). The branch's road exhausts are 7–10 dB(A) under main's at full load (K20C1 −57.3 vs −46.8, V8 flat
+  −54.7 vs −43.9, LFA −39 vs −32 dBFS(A)): unscreened, the LFA's low-mid wind reads −13.7 (bound −18.4,
+  screened −19.6); without the mechanism −17.4, without the block −15.2, ear at 1.6 m −13.7 — the mechanism's
+  noise between the orders is most of it (the exhaust alone ≈ −22).
