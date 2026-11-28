@@ -870,3 +870,11 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   still holds 2–4 / 4–8 kHz at −27 / −37 dB re its 150–500 Hz: the source, not the silencers, lacks the treble.
   Finer FV cells (1 cm → 2.5 mm) add 9 dB at 8–16 kHz at the port but nothing at the tail. Each correction is
   physics; what they exposed is a missing real source of 2–8 kHz, not found yet.
+- **The catalyst is not what silences the RENESIS's treble (2026-11-28, scratch test on `segments_duct`, hot gas
+  C_TAIL)**: the RENESIS's catalyst segment (Ø196 mm, 130 mm, 400 cpsi, between 60 mm pipes) has a plane-wave
+  transmission loss of 11.7 / 13.1 / 11.2 / 14.0 / 17.1 / 21.1 dB at 0.5 / 1 / 2 / 4 / 8 / 16 kHz, the same at 192,
+  384 and 768 kHz. The monolith alone (no area change, 0.50 kg/m³, μ 3.3e-5) loses 5.8 / 8.4 / 12.9 dB at 4 / 8 /
+  16 kHz, against a hand Kirchhoff narrow-tube estimate of 5.2 / 7.4 / 10.4 dB (channel radius 0.55 mm, 13 cm). With
+  the catalyst and the mufflers both taken out, the tail's 4–8 kHz rises by 45 dB, not 15. The other 30 dB come
+  from the pulses steepening along 2.5 m of continuous 60 mm pipe, which the can's expansion breaks after 0.4 m.
+  Whether real pulses steepen that far needs measured pipe pressure traces (Winterbone & Pearson).
