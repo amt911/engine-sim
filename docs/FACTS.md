@@ -887,3 +887,21 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   perforate has no pressure loss and emits no flow noise (`segments_duct`, `exhaust.rs` ≈ 1205); only perforated
   baffles carry a loss factor (`exhaust.rs` 406). A candidate for the RENESIS's and the LFA's missing 2–8 kHz
   (hole Strouhal 0.2 at 3 mm and 30–100 m/s grazing flow: 2–7 kHz), with no published level at hand yet.
+- **The valve jets are not the missing treble (2026-11-28, `xport_probe`, LFA 8000 rpm held full load, Reference
+  fidelity, `scratch-refs/ovr/vj`)**: the output with `sound.valve_jet` 1 minus the output with 0, per band 1–2k /
+  2–4k / 4–8k / 8–16k Hz, against the total: waveguide exhaust −70.5 / −71.5 / −72.1 / −75.3 against −16.2 /
+  −23.3 / −28.9 / −37.5 dB; FV exhaust −69.2 / −72.5 / −79.1 / −86.1 against −18.9 / −26.6 / −36.9 / −51.6 dB, so
+  the valve jets sit 35–48 dB under the total from 2 to 16 kHz. IEC 60534-8-3 (control-valve aerodynamic noise,
+  `papers/acoustics/flow-noise/valves-jets/`) would raise them, but not enough. Its jet diameter is D_j = F_d·d_o
+  (eq. 8a–9), where F_d = d_H/d_o; for n poppet curtains of lift h on seat diameter D, F_d = √(h/(nD)), 0.16–0.43
+  for the LFA. The model takes F_d = 1, so its jet peak (St 0.2) would move up 2.3–6 times. The standard's
+  regime III efficiency η = 10^A_h·M_j^6.6·F_L² (Table 3, A_h −4.2, Table 4) gives about 5 times the model's
+  power (hand estimate at 3 bar, 1200 K, 4 cm²: ≈11 W against 2.3 W). Together that is ≤ 15 dB in 2–8 kHz, still
+  ≥ 20 dB short.
+- **Flow noise cannot carry a loud car's treble (2026-11-28, power budget)**: ISO 14163's regenerated-noise
+  formula for silencers (Munjal 2014, eq. 6.104, smooth HVAC splitters, B = 58, d = 0.02 m) gives ≈ 1 µW per octave
+  for 80 m/s of 600 m/s gas in a 70 mm passage. Davies & Holland's tail source is 25–30 mW at M 0.2. A car heard
+  at 105–110 dB(A) at 3 m radiates a few watts (assumed level: the recordings are not calibrated), so its 2–8 kHz,
+  at −7 to −13 dB below its loudest band, carries ≈ 0.1 W. Perforate edges and tail jets cannot supply that; the
+  treble of a loud exhaust has to come from its pulses (their fronts steepening, Blair's first source). Measured
+  pipe pressure traces (Winterbone & Pearson) decide whether the model's pulses steepen as much as real ones.
