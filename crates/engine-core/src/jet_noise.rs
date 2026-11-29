@@ -321,6 +321,197 @@ pub fn duct_cut_on_hz(c: f64, d: f64) -> f64 {
     1.84 * c / (PI * d)
 }
 
+/// Sound power of the gas flow noise one silencer element makes, W (Green & Smith, "Gas flow
+/// noise and pressure loss in heavy vehicle exhaust systems", IMechE 1988; quoted by Onorati in
+/// Winterbone & Pearson, *Design Techniques for Engine Manifolds*, 1999, §6.12, eq. 6.36):
+/// L_W = η_W + 10 log p[mmHg] − 17.5 log T + 20 log D + 45 log u − 26.9, dB re 1 pW, for the
+/// element's measured efficiency factor `eta_db`, at pressure `p` (Pa), gas temperature `t` (K),
+/// duct diameter `d` (m) and mean gas velocity `u` (m/s) in that duct. No flow (or flow back): 0.
+pub fn green_smith_power_w(eta_db: f64, p: f64, t: f64, d: f64, u: f64) -> f64 {
+    if u <= 0.0 || d <= 0.0 || t <= 0.0 || p <= 0.0 {
+        return 0.0;
+    }
+    let p_mmhg = p / PA_PER_MMHG;
+    let lw =
+        eta_db + 10.0 * p_mmhg.log10() - 17.5 * t.log10() + 20.0 * d.log10() + 45.0 * u.log10()
+            - 26.9;
+    1e-12 * 10f64.powf(lw / 10.0)
+}
+
+/// Pascals per millimetre of mercury.
+const PA_PER_MMHG: f64 = 133.322_387;
+
+/// Onorati's Fig. 6.43 (Green & Smith's expansion chamber), read by eye: (L/D, η_W dB).
+const CHAMBER_ETA: [(f64, f64); 12] = [
+    (0.0, 65.0),
+    (0.25, 69.5),
+    (0.5, 72.8),
+    (0.75, 75.2),
+    (1.0, 77.0),
+    (1.5, 79.6),
+    (2.0, 81.0),
+    (2.5, 81.7),
+    (3.0, 82.0),
+    (4.0, 82.0),
+    (5.0, 81.7),
+    (6.0, 81.2),
+];
+
+/// Green & Smith's efficiency factor η_W of a simple expansion chamber, dB, against its length
+/// over its inlet pipe's diameter (Onorati, Fig. 6.43, read from the figure).
+pub fn chamber_flow_eta_db(l_over_d: f64) -> f64 {
+    let x = l_over_d.clamp(0.0, 6.0);
+    CHAMBER_ETA
+        .windows(2)
+        .find(|w| x <= w[1].0)
+        .map_or(CHAMBER_ETA[CHAMBER_ETA.len() - 1].1, |w| {
+            let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+            y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+        })
+}
+
+/// Green & Smith's efficiency factor η_W of an expansion chamber bridged by a perforated tube of
+/// 3 mm holes, dB, at open-area ratio `porosity` (0–1) and perforated length over the tube's
+/// diameter `l_over_d` (Onorati, eq. 6.37 and Fig. 6.45).
+pub fn perforate_flow_eta_db(porosity: f64, l_over_d: f64) -> f64 {
+    let sigma = 100.0 * porosity.max(0.0);
+    let eta0 = if sigma < 5.9 {
+        65.8 + 2.47 * (sigma - 4.2)
+    } else if sigma < 20.0 {
+        70.0 + 0.34 * (sigma - 5.9)
+    } else {
+        74.8 + 0.45 * (sigma - 20.0)
+    };
+    eta0 + 4.0 * l_over_d.max(0.0)
+}
+
+/// The gas flow noise of one silencer element ([`green_smith_power_w`]) as the plane-wave
+/// pressure it sends each way into a duct of **1 m²** (the caller scales it by 1/√A of each
+/// side, as [`DuctJet`]). The power is spread evenly over Ver's octave bands, 63 Hz–8 kHz
+/// centres ([`PINK_LO_HZ`]–[`PINK_HI_HZ`]): Green & Smith give only the overall level, and the
+/// octave spectrum of silencer flow noise is flat, so Onorati (§6.12) takes it as pink noise.
+/// Seeded white noise through a pinking filter (first-order sections, one pole and one zero per
+/// octave), scaled by the level of the flow at each step.
+#[derive(Debug, Clone)]
+pub struct SilencerFlow {
+    rng: u64,
+    /// The pinking filter's sections and the gain that makes its in-band variance 1, built for
+    /// the step `dt` they were made at (0: not yet).
+    sections: [PinkSection; PINK_SECTIONS],
+    norm: f64,
+    dt: f64,
+}
+
+/// One first-order section (1 + s/Ω_z)/(1 + s/Ω_p) by the bilinear transform, pre-warped at both
+/// corners; Ω_z = ∞ for a pole alone. Direct form I.
+#[derive(Debug, Clone, Copy, Default)]
+struct PinkSection {
+    b0: f64,
+    b1: f64,
+    a1: f64,
+    x1: f64,
+    y1: f64,
+}
+
+impl PinkSection {
+    fn new(f_pole: f64, f_zero: Option<f64>, dt: f64) -> Self {
+        let k = 2.0 / dt;
+        let warp = |f: f64| k * (PI * f * dt).tan();
+        let kp = k / warp(f_pole);
+        let kz = f_zero.map_or(0.0, |f| k / warp(f));
+        let (n0, n1) = match f_zero {
+            Some(_) => (1.0 + kz, 1.0 - kz),
+            None => (1.0, 1.0),
+        };
+        Self {
+            b0: n0 / (1.0 + kp),
+            b1: n1 / (1.0 + kp),
+            a1: (1.0 - kp) / (1.0 + kp),
+            ..Self::default()
+        }
+    }
+
+    fn process(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.b1 * self.x1 - self.a1 * self.y1;
+        (self.x1, self.y1) = (x, y);
+        y
+    }
+
+    /// |H|² at `f` for the step `dt`.
+    fn gain2(&self, f: f64, dt: f64) -> f64 {
+        let w = 2.0 * PI * f * dt;
+        let (c, s) = (w.cos(), w.sin());
+        let num = (self.b0 + self.b1 * c).powi(2) + (self.b1 * s).powi(2);
+        let den = (1.0 + self.a1 * c).powi(2) + (self.a1 * s).powi(2);
+        num / den
+    }
+}
+
+/// Octaves of Ver's bands; the pinking filter has a pole at each of their nine edges and a
+/// zero half an octave above each of the first eight.
+const PINK_OCTAVES: usize = 8;
+const PINK_SECTIONS: usize = PINK_OCTAVES + 1;
+
+/// Lowest edge of Ver's octave bands (63 Hz centre), Hz.
+pub const PINK_LO_HZ: f64 = 44.194;
+/// Highest edge of Ver's octave bands (8 kHz centre), Hz.
+pub const PINK_HI_HZ: f64 = 11_313.7;
+
+impl SilencerFlow {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+            sections: [PinkSection::default(); PINK_SECTIONS],
+            norm: 0.0,
+            dt: 0.0,
+        }
+    }
+
+    /// The pinking filter for step `dt`, scaled to unit variance between [`PINK_LO_HZ`] and
+    /// [`PINK_HI_HZ`] for unit white noise (one-sided density 2·dt).
+    fn build(&mut self, dt: f64) {
+        for (i, sec) in self.sections.iter_mut().enumerate() {
+            let f_pole = PINK_LO_HZ * 2f64.powi(i as i32);
+            let f_zero = (i < PINK_OCTAVES).then(|| f_pole * 2f64.sqrt());
+            *sec = PinkSection::new(f_pole, f_zero, dt);
+        }
+        // in-band variance: ∫ |H|²·2dt df, trapezoids on a log grid
+        let n = 2000;
+        let f = |j: usize| PINK_LO_HZ * (PINK_HI_HZ / PINK_LO_HZ).powf(j as f64 / n as f64);
+        let s = |f: f64| {
+            2.0 * dt
+                * self
+                    .sections
+                    .iter()
+                    .map(|q| q.gain2(f, dt))
+                    .product::<f64>()
+        };
+        let var: f64 = (0..n)
+            .map(|j| 0.5 * (s(f(j)) + s(f(j + 1))) * (f(j + 1) - f(j)))
+            .sum();
+        self.norm = 1.0 / var.sqrt();
+        self.dt = dt;
+    }
+
+    /// One step of `dt` for flow at `u` m/s (+ downstream) in a duct of diameter `d`, in gas of
+    /// density `rho`, sound speed `c` and pressure `p` (Pa), for an element of efficiency factor
+    /// `eta_db`: the pressure, Pa, sent each way into a 1 m² duct.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&mut self, eta_db: f64, u: f64, rho: f64, c: f64, p: f64, d: f64, dt: f64) -> f64 {
+        if self.dt != dt {
+            self.build(dt);
+        }
+        let x = white(&mut self.rng);
+        let y = self.sections.iter_mut().fold(x, |v, q| q.process(v)) * self.norm;
+        let t = c * c / (crate::gas::GAMMA * crate::gas::R_AIR);
+        let w = green_smith_power_w(eta_db, p, t, d, u);
+        if w <= 0.0 {
+            return 0.0;
+        }
+        plane_wave_rms_pa(w, rho * c, 1.0) * y
+    }
+}
+
 /// The rms pressure of the plane wave carrying half of `w` (W) along a duct of area `a` (m²)
 /// in gas of impedance `rho_c`: W/2 = p²·A/(ρc), p = √(½·W·ρc/A).
 pub fn plane_wave_rms_pa(w: f64, rho_c: f64, a: f64) -> f64 {
@@ -394,6 +585,108 @@ impl DuctJet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One-sided power spectral density of `x` (sampled every `dt`) at `f`, Pa²/Hz: one Goertzel
+    /// bin, 2·|X|²·dt/N.
+    fn psd(x: &[f64], dt: f64, f: f64) -> f64 {
+        let w = 2.0 * PI * f * dt;
+        let (mut s1, mut s2) = (0.0, 0.0);
+        for &v in x {
+            let s0 = v + 2.0 * w.cos() * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        2.0 * (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2) * dt / x.len() as f64
+    }
+
+    /// Mean square of `x` in the octave centred on `fc`, from 48 log-spaced Goertzel bins.
+    fn octave_power(x: &[f64], dt: f64, fc: f64) -> f64 {
+        let (lo, hi) = (fc / 2f64.sqrt(), fc * 2f64.sqrt());
+        let n = 48;
+        (0..n)
+            .map(|i| psd(x, dt, lo * (hi / lo).powf((i as f64 + 0.5) / n as f64)))
+            .sum::<f64>()
+            / n as f64
+            * (hi - lo)
+    }
+
+    fn silencer_flow_run(u: f64) -> (Vec<f64>, f64) {
+        let dt = 1.0 / 96_000.0;
+        let mut s = SilencerFlow::new(7);
+        let (rho, c) = (0.5, 530.0);
+        let x: Vec<f64> = (0..96_000)
+            .map(|_| s.step(85.0, u, rho, c, 101_325.0, 0.07, dt))
+            .collect();
+        (x, dt)
+    }
+
+    #[test]
+    fn silencer_flow_noise_is_flat_per_octave() {
+        // pink: every octave from 250 Hz to 8 kHz within ±1.5 dB of their mean (white noise
+        // would rise 3 dB an octave, 15 dB across them)
+        let (x, dt) = silencer_flow_run(75.0);
+        let db: Vec<f64> = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
+            .iter()
+            .map(|&f| 10.0 * octave_power(&x, dt, f).log10())
+            .collect();
+        let mean = db.iter().sum::<f64>() / db.len() as f64;
+        for (i, v) in db.iter().enumerate() {
+            assert!(
+                (v - mean).abs() < 1.5,
+                "octave {i}: {v:.2} dB against {mean:.2}"
+            );
+        }
+    }
+
+    #[test]
+    fn silencer_flow_noise_carries_green_and_smith_power() {
+        // η_W 85, 1 atm, 75 m/s in 70 mm of gas at c 530 m/s (T = c²/γR = 699.0 K), ρ 0.5:
+        // W ≈ 6.92 mW (green_smith_flow_noise_by_hand, at 699 K: +0.01 dB); each way W/2 through
+        // 1 m², spread over 8 octaves: p² per octave = (W/8)·ρc/2 = 6.92e-3/8·265/2 = 0.1146 Pa²
+        let (x, dt) = silencer_flow_run(75.0);
+        let mean = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
+            .iter()
+            .map(|&f| octave_power(&x, dt, f))
+            .sum::<f64>()
+            / 6.0;
+        assert!(
+            (10.0 * (mean / 0.1146).log10()).abs() < 1.0,
+            "{mean} Pa² per octave"
+        );
+        // no flow, or flow back: silent
+        assert!(silencer_flow_run(0.0).0.iter().all(|&v| v == 0.0));
+        assert!(silencer_flow_run(-30.0).0.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn green_smith_flow_noise_by_hand() {
+        // η_W 85 dB, 1 atm (760 mmHg), 700 K, 70 mm, 75 m/s: 85 + 28.808 − 49.789 − 23.098
+        // + 84.378 − 26.9 = 98.399 dB re 1 pW = 6.916 mW
+        let w = green_smith_power_w(85.0, 101_325.0, 700.0, 0.07, 75.0);
+        assert!((w / 6.916e-3 - 1.0).abs() < 1e-3, "{w} W");
+        // u^4.5: twice the speed, +13.55 dB
+        let w2 = green_smith_power_w(85.0, 101_325.0, 700.0, 0.07, 150.0);
+        assert!((10.0 * (w2 / w).log10() - 13.546).abs() < 0.01);
+        assert_eq!(green_smith_power_w(85.0, 101_325.0, 700.0, 0.07, 0.0), 0.0);
+        assert_eq!(
+            green_smith_power_w(85.0, 101_325.0, 700.0, 0.07, -20.0),
+            0.0
+        );
+    }
+
+    #[test]
+    fn green_smith_efficiency_factors_from_the_figures() {
+        // Fig. 6.43 read by eye: 65 dB at L/D 0, ≈ 77 at 1, ≈ 82 at 3, ≈ 81 at 6
+        assert!((chamber_flow_eta_db(0.0) - 65.0).abs() < 0.5);
+        assert!((chamber_flow_eta_db(1.0) - 77.0).abs() < 1.0);
+        assert!((chamber_flow_eta_db(3.0) - 82.0).abs() < 0.5);
+        assert!((chamber_flow_eta_db(6.0) - 81.0).abs() < 0.7);
+        // Fig. 6.45 and eq. 6.37: 70.0 + 0.34 (8 − 5.9) + 4·3.57 = 84.994 dB
+        assert!((perforate_flow_eta_db(0.08, 3.57) - 84.994).abs() < 1e-3);
+        // 65.8 dB at 4.2 % (the first line's start); 74.8 + 0.45·7 + 4 = 81.95 at 27 %, L/D 1
+        assert!((perforate_flow_eta_db(0.042, 0.0) - 65.8).abs() < 1e-9);
+        assert!((perforate_flow_eta_db(0.27, 1.0) - 81.95).abs() < 1e-9);
+    }
 
     #[test]
     fn a_choked_exhaust_valve_jet_by_hand() {
