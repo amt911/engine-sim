@@ -1017,7 +1017,8 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     at −33.0 … −18.3: closer, still 3–17 dB under the real median at every speed. So the pool says too
     windy; its own recordings say still too clean.
   - `a_road_exhaust_takes_at_least_what_silencing_took_off_a_trucks_drive_by` passes with the source on.
-    `sound.silencer_flow` stays 0 until the user judges the RENESIS by its own recordings, as for the K20A
-    on 2026-11-18. The pool bound is the user's to change.
+    The user chose (2026-11-29) to judge the RENESIS by its own recordings, as for the K20A on 2026-11-18,
+    and to leave the pool bound as it is. So `sound.silencer_flow` is 1 by default from then on, and the
+    RENESIS's pool wind FAIL is known and accepted on the branch.
   - Unchanged: the LFA's 2–8 kHz gap (its cans' η was 85 and is now 65; neither reached the tips). The
     RENESIS's pitch FAIL (fundamental −11.2 dB at 7650–8550 rpm) is the same without the source.

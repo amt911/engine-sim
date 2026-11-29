@@ -65,9 +65,10 @@ pub struct SoundDef {
     /// element, W ∝ u^4.5, spread as pink noise over 63 Hz–8 kHz (Onorati in Winterbone &
     /// Pearson, *Design Techniques for Engine Manifolds*, 1999, §6.12), at each element's flow
     /// averaged over one engine cycle. 1 = that law, 0 = off (the chambers are then silent; the
-    /// other expansions keep `duct_flow`). Off by default: at 1 the K20A's and the RENESIS's
-    /// broadband treble sits 20 dB over every real exterior recording's (`spectral_gate`
-    /// 2026-11-29, docs/FACTS.md).
+    /// other expansions keep `duct_flow`). A perforated tube counts as a straight pipe: Green &
+    /// Smith 1988 (IMechE C17/88, §4.3) measured perforates only while they whistle, which
+    /// needs steady flow. On by default since 2026-11-29: the RENESIS then sits nearer its
+    /// own engine's recordings, the K20A and the LFA barely move (docs/FACTS.md).
     pub silencer_flow: f64,
     /// Main bearings struck across their oil clearance at each load reversal, heard through
     /// the block ([`crate::mechanical`]): 1 = the measured petrol engine's mechanical noise
@@ -178,7 +179,7 @@ impl Default for SoundDef {
             intake: 1.0,
             valve_jet: 1.0,
             duct_flow: 1.0,
-            silencer_flow: 0.0,
+            silencer_flow: 1.0,
             main_bearings: 1.0,
             piston_slap: 1.0,
             block: 1.0,
@@ -390,9 +391,10 @@ mod tests {
     }
 
     #[test]
-    fn the_silencer_flow_round_trips_and_old_files_do_not_hear_it() {
+    fn the_silencer_flow_round_trips_and_is_heard_by_default() {
+        // on since 2026-11-29: Green & Smith's law with a non-whistling perforate (docs/FACTS.md)
         let old: SoundDef = serde_yaml_ng::from_str("reverb: 0.2\n").unwrap();
-        assert_eq!(old.silencer_flow, 0.0);
+        assert_eq!(old.silencer_flow, 1.0);
         let s = SoundDef {
             silencer_flow: 0.5,
             ..SoundDef::default()
