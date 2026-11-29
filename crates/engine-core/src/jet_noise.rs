@@ -373,7 +373,9 @@ pub fn chamber_flow_eta_db(l_over_d: f64) -> f64 {
 /// Green & Smith's efficiency factor η_W of an expansion chamber bridged by a perforated tube of
 /// 3 mm holes, dB, at open-area ratio `porosity` (0–1) and perforated length over the tube's
 /// diameter `l_over_d` (Onorati, eq. 6.37 and Fig. 6.45; past Fig. 6.44's L/D 6, in proportion
-/// to the length).
+/// to the length). These are the levels while the holes whistle: Green & Smith 1988 (IMechE
+/// C17/88, §4.3 and conclusion 4) say a bridge that does not whistle is "very low, approaching
+/// those of a straight pipe", so the exhaust's sites do not use this.
 pub fn perforate_flow_eta_db(porosity: f64, l_over_d: f64) -> f64 {
     let sigma = 100.0 * porosity.max(0.0);
     let eta0 = if sigma < 5.9 {

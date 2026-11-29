@@ -983,3 +983,41 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   Onorati contradicts himself on perforates. His text says a perforated straight-through duct "drastically
   reduces" flow noise. His Fig. 6.44 gives it η_W up to 94, 12 dB over the best chamber; the K20A's
   can sits there. Settling it needs Green & Smith 1988 and Kunz & Garcia (SAE 950546), not in `papers/`.
+- **Green & Smith 1988 settles the perforate: their η_W is a whistle; without it a perforate is a straight
+  pipe (2026-11-29; `papers/International Conference, Advances in the Control…pdf`, paper C17/88, pp. 47–54;
+  `papers/kunz1995.pdf`; logs `scratch-refs/wp/gates-gs88.log`, `se-renesis*.log`)**:
+  - Green & Smith (BHRA rig, cold air from a fan, 78 mm pipe, sound power on a 1 m hemisphere at the tail).
+    Eq. 3 is Onorati's eq. 6.36; its −26.9 works out only with T in kelvin and W = η·½ρU³·πD²/4·M^1.5,
+    η in dB re 10⁻¹². Chambers (Fig. 3): with the resonant peaks η reaches 92; with them removed
+    (Onorati's Fig. 6.43, which the code already used) it goes from 67.5 at L/D 0.2 to 83 at 3. Their
+    conclusion: real exhaust flow is turbulent and unsteady, so the lower curve is the typical one.
+  - Perforated bridges (Fig. 5, the source of Onorati's Fig. 6.44, η up to 94): "Data presented refer to
+    noise levels produced should whistling occur. If no whistle occurs noise levels will be low"
+    (conclusion 4). The whistle is a tone at Strouhal 0.2–0.25 of the hole, not broadband, and it needs
+    steady flow across the hole. Bridges below 4 % open area and louvred ones did not whistle: "very low,
+    approaching those of a straight pipe". That ends Onorati's contradiction: his text describes real
+    perforates; his figure is the whistle.
+  - Kunz & Garcia 1995 (Gillet; running 3 l V6, 2.5 l V6 and 2.1 l TD, plus a cold flow bench). Tail flow
+    noise L_W ∝ Ma^4.5–6. It is the same hot and cold at equal Mach (the 2.5 l V6 is 4–5 dB louder in the
+    car, from the ground). A whole production system's energetic mean is ≈ 87 dB at 50 cm (L_W ≈ 92 dB re
+    1 pW). Most of the energy lies at St < 1 on the 52 mm pipe; normalised spectra fall about 20 dB per
+    decade above that.
+  - Check, by hand, the K20A at 8000 rpm (0.17 kg/s at ≈ 900 K, 50 mm tube, u ≈ 220 m/s): a straight
+    pipe's η 65 gives L_W ≈ 94 dB per can, in line with Kunz & Garcia. The whistle's η 94.7 gives ≈ 125 dB,
+    30 dB over a measured production exhaust.
+  - Built: a perforated straight-through can now gets the straight pipe's η_W, `chamber_flow_eta_db(0.0)`
+    = 65 dB. `perforate_flow_eta_db` stays as the whistling case, unused. Gates with `silencer_flow` 1
+    (`bin-gs88`), broadband treble share against the build without the source:
+    - `honda-k20a`: −16.9 → −15.6 dB. Low-mid −6.0 → −6.5.
+    - `lfa-v10`: −21.9 → −22.0.
+    - `mazda-renesis`: −39.7 → −18.9. The 26-car pool bound is −21.1, so it fails by 2.3 dB.
+  - Against its own engine (33 RX-8 clips in `scratch-refs/yt/rx8`, `same_engine.py --fpr 2`), the real
+    2–8 kHz residual medians are −17.0, −15.5, −15.7, −14.9, −13.6 and −11.4 dB for 3000–9000 rpm by 1000.
+    Held WOT, 4500–8700 rpm, the RENESIS without the source sits at −51.6 … −33.1. With it the RENESIS sits
+    at −33.0 … −18.3: closer, still 3–17 dB under the real median at every speed. So the pool says too
+    windy; its own recordings say still too clean.
+  - `a_road_exhaust_takes_at_least_what_silencing_took_off_a_trucks_drive_by` passes with the source on.
+    `sound.silencer_flow` stays 0 until the user judges the RENESIS by its own recordings, as for the K20A
+    on 2026-11-18. The pool bound is the user's to change.
+  - Unchanged: the LFA's 2–8 kHz gap (its cans' η was 85 and is now 65; neither reached the tips). The
+    RENESIS's pitch FAIL (fundamental −11.2 dB at 7650–8550 rpm) is the same without the source.

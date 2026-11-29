@@ -1088,10 +1088,14 @@ fn path_sites(
             index
         };
         let site = match *seg {
-            // a perforated straight-through can: Green & Smith's perforate, reckoned in its tube,
-            // whether or not the tube is wider than the pipe before it
+            // a perforated straight-through can, reckoned in its tube whether or not the tube is
+            // wider than the pipe before it. Green & Smith 1988 (IMechE C17/88, §4.3 and
+            // conclusion 4) measured perforates only while the holes whistle, a tone at Strouhal
+            // 0.2–0.25 of the hole that needs steady flow across it; without the whistle the noise
+            // is "very low, approaching those of a straight pipe". An engine's flow pulses, so the
+            // can gets the straight pipe's efficiency: the chamber of no length (their Fig. 3)
             Segment::Muffler {
-                length_m,
+                length_m: _,
                 diameter_m,
                 tube_diameter_m,
                 ..
@@ -1101,10 +1105,7 @@ fn path_sites(
                 d_jet: d,
                 d_down: d,
                 flow: SiteFlow::Silencer {
-                    eta_db: crate::jet_noise::perforate_flow_eta_db(
-                        crate::silencer2d::Perforate::default().porosity,
-                        length_m / d,
-                    ),
+                    eta_db: crate::jet_noise::chamber_flow_eta_db(0.0),
                 },
             }),
             // an empty can: Green & Smith's expansion chamber, reckoned in its inlet pipe
@@ -2795,7 +2796,8 @@ mod tests {
             );
         }
         // each bank's perforated can (0.25 m, 70 mm tube in a 76 mm shell, after_collector
-        // index 14, its outlet the step into index 15): Green & Smith's perforate at 8 %, L/D 3.571: 70.714 + 14.286 = 85.0 dB
+        // index 14, its outlet the step into index 15): a perforate that does not whistle, a
+        // straight pipe's 65 dB (Green & Smith 1988, §4.3; their Fig. 3 at L/D → 0)
         let cans: Vec<_> = got
             .iter()
             .filter(|s| s.at == SiteAt::Segment { index: 15 })
@@ -2804,7 +2806,7 @@ mod tests {
         for c in &cans {
             assert_eq!((c.d_jet, c.d_down), (0.07, 0.07));
             assert!(
-                matches!(c.flow, SiteFlow::Silencer { eta_db } if (eta_db - 85.0).abs() < 1e-3),
+                matches!(c.flow, SiteFlow::Silencer { eta_db } if (eta_db - 65.0).abs() < 1e-3),
                 "{c:?}"
             );
         }
@@ -2873,8 +2875,12 @@ mod tests {
         assert!(at(0).is_none());
         let tube = at(1).expect("the perforated tube is a site");
         assert_eq!((tube.d_jet, tube.d_down), (0.05, 0.05));
+        // Green & Smith 1988 (IMechE C17/88) §4.3 and conclusion 4: their perforate data hold
+        // only while the holes whistle, which needs steady flow; without a whistle the noise is
+        // "very low, approaching those of a straight pipe": the chamber of no length, 65 dB
+        // (their Fig. 3 at L/D → 0, as Onorati's Fig. 6.43 reads)
         match tube.flow {
-            SiteFlow::Silencer { eta_db } => assert!((eta_db - 94.714).abs() < 1e-3, "{eta_db}"),
+            SiteFlow::Silencer { eta_db } => assert!((eta_db - 65.0).abs() < 1e-3, "{eta_db}"),
             SiteFlow::Jet => panic!("the tube is a perforate"),
         }
         let can = at(2).expect("the empty can is a site");
@@ -2960,11 +2966,12 @@ mod tests {
 
     #[test]
     fn a_perforated_can_makes_green_and_smith_noise() {
-        // the can of silencers_are_sites_with_green_and_smith_efficiency (η_W 94.714 dB, 50 mm
-        // tube) carrying 0.12 kg/s of gas of c 500 m/s at an atmosphere: ρ = γp/c² = 0.56742,
-        // u = 0.12/(ρ·π/4·0.05²) = 107.71 m/s, T = c²/γR = 622.2 K. L_W = 94.714 + 28.808
-        // − 48.894 − 26.021 + 91.451 − 26.9 = 113.159 dB = 0.20696 W (Onorati eq. 6.36); W each
-        // way through 1 m², per octave of eight: (W/8)·ρc = 7.3396 Pa²
+        // the can of silencers_are_sites_with_green_and_smith_efficiency (η_W 65 dB, a perforate
+        // that does not whistle; 50 mm tube) carrying 0.12 kg/s of gas of c 500 m/s at an
+        // atmosphere: ρ = γp/c² = 0.56742, u = 0.12/(ρ·π/4·0.05²) = 107.71 m/s, T = c²/γR =
+        // 622.2 K. L_W = 65.0 + 28.808 − 48.894 − 26.021 + 91.451 − 26.9 = 83.444 dB =
+        // 2.2100e-4 W (Onorati eq. 6.36); W each way through 1 m², per octave of eight:
+        // (W/8)·ρc = 7.8376e-3 Pa²
         let mut ex = crate::engine::EngineDef::inline4().exhaust;
         ex.after_collector = vec![
             super::Segment::Muffler {
@@ -2994,7 +3001,7 @@ mod tests {
         let n = x.len() as f64;
         let octave = band_power(&x, dt, 1000.0, 2000.0) * 2.0 * 50.0 * n * dt;
         assert!(
-            (10.0 * (octave / 7.3396).log10()).abs() < 1.0,
+            (10.0 * (octave / 7.8376e-3).log10()).abs() < 1.0,
             "{octave} Pa²"
         );
     }
