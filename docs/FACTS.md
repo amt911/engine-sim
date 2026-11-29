@@ -921,3 +921,23 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   exhausts hold more 2–8 kHz than the model's, the difference lies in the pulse leaving the port (its amplitude
   and rise), not in the pipe. Measured engine port traces (Winterbone & Pearson) are still needed for that.
   Without friction the model's reflected trough at station 1 reads 0.62; measured ≈ 0.75.
+- **Measured engine port pulses are no bigger than the branch's; main's were 2.6–2.9 times too big (2026-11-29,
+  `xport_probe`, an untracked example; `scratch-refs/wp`)**: Winterbone & Pearson, *Theory of Engine Manifold
+  Design* (2000), Figs. 8.9 and 8.12, digitised by eye from the page images (pp. 449 and 452):
+  - Fig. 8.9 (Worth, 1.6 litre in-line four, 4-2-1 manifold, 3500 rev/min; the load is not stated in the text
+    read): the pressure in the exhaust port of cylinder 1 rises from ≈ 1.2 to 1.65 bar in ≈ 30° (≈ 1.4 ms) and
+    falls to ≈ 1.03 bar. The model's `exhaust_port_gauge` on `honda-k20a` (2.0 litre) at 3500 rev/min, full
+    throttle: branch −20 → +111 kPa (10–90 % rise 22°, 1.0 ms), peak +117 kPa, trough −36 kPa; main (6204fb3)
+    peak +188 kPa, trough −51 kPa.
+  - Fig. 8.12 (Ferlet, Formula-1 V8, 10 000 rev/min): the exhaust manifold pressure rises from ≈ 1.0 to
+    ≈ 2.1 bar over ≈ 60° (1 ms), steepest ≈ 0.14 MPa/ms. `lfa-v10` at 9000 rev/min, full throttle: branch peak
+    +138 kPa, main +288 kPa.
+  Against the measured peaks (+65 and +110 kPa gauge) the branch is 1.8 and 1.25 times high, main 2.9 and 2.6.
+  The engines differ (cylinder size, port and pipe bores), so only the factor matters: main's pulses, whose shock
+  fronts gave its 8–16 kHz, were far too big, and the branch's are not too small. The missing 2–8 kHz is not a
+  weak port pulse.
+- **The waveguide exhaust loses under 1 dB of 2–8 kHz to its grid (2026-11-29, `line_probe`, `xport_probe`;
+  untracked examples)**: one delay line at 192 kHz passes 8 kHz at −0.06 dB (linear interpolation) and
+  −0.21 dB (non-linear line, tent read). `lfa-v10` at 9000 rev/min, full throttle, run at 384 kHz instead of
+  192 kHz: band levels relative to the total change by +0.3 dB at 2–4 kHz, +0.6 dB at 4–8 kHz and +3.0 dB at
+  8–16 kHz. The grid does not explain the LFA's 6–16 dB deficit at 2–8 kHz.
