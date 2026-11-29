@@ -941,3 +941,21 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   −0.21 dB (non-linear line, tent read). `lfa-v10` at 9000 rev/min, full throttle, run at 384 kHz instead of
   192 kHz: band levels relative to the total change by +0.3 dB at 2–4 kHz, +0.6 dB at 4–8 kHz and +3.0 dB at
   8–16 kHz. The grid does not explain the LFA's 6–16 dB deficit at 2–8 kHz.
+- **Silencer gas flow noise may be the missing 2–8 kHz; the ISO 14163 budget above understated it by ≈ 40 dB
+  (2026-11-29; `scratch-refs/wp`)**: Onorati, chapter 6 of Winterbone & Pearson, *Design Techniques for Engine
+  Manifolds* (1999), §6.12 (a scan: OCR in `scratch-refs/wp/design.txt`). Green & Smith (1988, IMechE, heavy
+  vehicle exhausts) give the flow noise of each silencer element as
+  L_W = η_W + 10 log p_atm[mmHg] − 17.5 log T + 20 log D + 45 log u − 26.9 (eq. 6.36). η_W is measured per element:
+  80–90 dB for an expansion chamber (Fig. 6.43); η_W0(σ) + 4 L/D for a perforate of 3 mm holes, with
+  η_W0 = 70.0 + 0.34 (σ − 5.9) at 5.9–20 % porosity (Fig. 6.45). Kunz & Garcia (SAE 950546, 1995) found the same η_W
+  on a cold flow bench and on a running engine. The spectrum is flat per octave (pink). Onorati's Fig. 6.46
+  (calculated, four-cylinder SI car silencer, 0.5 m from the tail): flow noise rises from 77 dB at 1000 rev/min to
+  119 dB at 6000 rev/min. Pulse noise there is 103–114 dB, so flow noise leads above ≈ 3500 rev/min.
+  The model's own flow noise (`sound.flow_noise` and `sound.duct_flow` set to 0) changes `lfa-v10` at 9000 rev/min,
+  full throttle, by only 0.2 dB at 4–8 kHz. A crude estimate takes one perforated silencer per outlet (σ 20 %,
+  L/D 3.5, η_W 89), the model's tail velocity and T 700–1000 K. Flat over 9 octaves, it would add:
+  - `lfa-v10`, 9000 rev/min: 1.5–2.5 dB at 2–4 kHz and 4.7–6.6 dB at 4–8 kHz. Measured deficit: 6–16 dB.
+  - `mazda-renesis`, 8500 rev/min: 14–17 dB and 25–28 dB. Measured deficit: 20–30 dB.
+  - `honda-k20a`, 8000 rev/min (tail 143 m/s): 7.5–10 dB and 10.5–13 dB. Its treble already fits its
+    recordings, so this would overshoot. Unresolved: it needs the K20A's real silencer elements and recording
+    conditions.
