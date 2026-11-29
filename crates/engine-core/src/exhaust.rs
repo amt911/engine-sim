@@ -1032,6 +1032,19 @@ pub struct ExpansionSite {
     pub at: SiteAt,
     pub d_jet: f64,
     pub d_down: f64,
+    /// What makes its noise.
+    pub flow: SiteFlow,
+}
+
+/// The source of a site's flow noise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SiteFlow {
+    /// The jet leaving an abrupt expansion ([`crate::jet_noise::DuctJet`]).
+    Jet,
+    /// A silencer element with Green & Smith's measured efficiency factor `eta_db`
+    /// ([`crate::jet_noise::SilencerFlow`]): an expansion chamber or a perforated tube; `d_jet`
+    /// is the pipe its flow is reckoned in.
+    Silencer { eta_db: f64 },
 }
 
 /// The bore the flow passes through in `seg`: a straight-through silencer's tube, an empty can's
@@ -1066,14 +1079,54 @@ fn path_sites(
         let Some(d) = passage_diameter(seg) else {
             continue;
         };
-        if d * d >= EXPANSION_RATIO_MIN * d_from * d_from {
-            out.push(ExpansionSite {
+        let expands = d * d >= EXPANSION_RATIO_MIN * d_from * d_from;
+        // a silencer's noise is what leaves it (Green & Smith): at the step out of it, or at its
+        // inlet when it ends the path
+        let outlet = if index + 1 < segments.len() {
+            index + 1
+        } else {
+            index
+        };
+        let site = match *seg {
+            // a perforated straight-through can: Green & Smith's perforate, reckoned in its tube,
+            // whether or not the tube is wider than the pipe before it
+            Segment::Muffler {
+                length_m,
+                diameter_m,
+                tube_diameter_m,
+                ..
+            } if tube_diameter_m > 0.0 && tube_diameter_m < diameter_m => Some(ExpansionSite {
+                branch,
+                at: at(outlet),
+                d_jet: d,
+                d_down: d,
+                flow: SiteFlow::Silencer {
+                    eta_db: crate::jet_noise::perforate_flow_eta_db(
+                        crate::silencer2d::Perforate::default().porosity,
+                        length_m / d,
+                    ),
+                },
+            }),
+            // an empty can: Green & Smith's expansion chamber, reckoned in its inlet pipe
+            Segment::Muffler { length_m, .. } if expands => Some(ExpansionSite {
+                branch,
+                at: at(outlet),
+                d_jet: d_from,
+                d_down: d,
+                flow: SiteFlow::Silencer {
+                    eta_db: crate::jet_noise::chamber_flow_eta_db(length_m / d_from),
+                },
+            }),
+            _ if expands => Some(ExpansionSite {
                 branch,
                 at: at(index),
                 d_jet: d_from,
                 d_down: d,
-            });
-        }
+                flow: SiteFlow::Jet,
+            }),
+            _ => None,
+        };
+        out.extend(site);
         d_from = d;
     }
     d_from
@@ -1098,6 +1151,7 @@ pub fn expansion_sites(def: &ExhaustDef, cylinders: usize) -> Vec<ExpansionSite>
                     at: SiteAt::Collector { primary },
                     d_jet: dp,
                     d_down: dc,
+                    flow: SiteFlow::Jet,
                 });
             }
         }
@@ -1115,6 +1169,7 @@ pub fn expansion_sites(def: &ExhaustDef, cylinders: usize) -> Vec<ExpansionSite>
                 at: SiteAt::Exit,
                 d_jet: d_end,
                 d_down: d_end,
+                flow: SiteFlow::Jet,
             });
         }
     }
@@ -1131,6 +1186,7 @@ pub fn expansion_sites(def: &ExhaustDef, cylinders: usize) -> Vec<ExpansionSite>
                     at: SiteAt::MergeJunction,
                     d_jet: d_end,
                     d_down: d_shared,
+                    flow: SiteFlow::Jet,
                 });
             }
         }
@@ -1148,6 +1204,7 @@ pub fn expansion_sites(def: &ExhaustDef, cylinders: usize) -> Vec<ExpansionSite>
             at: SiteAt::Exit,
             d_jet: m.outlet_diameter_m,
             d_down: m.outlet_diameter_m,
+            flow: SiteFlow::Jet,
         });
     }
     out
@@ -1341,6 +1398,8 @@ pub struct ExhaustNet {
 #[derive(Debug, Clone, Default)]
 struct DuctFlow {
     gain: f64,
+    /// The silencer elements' mix ([`SiteFlow::Silencer`]; [`ExhaustNet::set_silencer_flow`]).
+    silencer_gain: f64,
     sites: Vec<SiteSource>,
     /// Each site's mass flow, kg/s, and pressure, Pa, handed in from outside
     /// ([`ExhaustNet::set_site_flows`]); empty: the net's own.
@@ -1353,6 +1412,7 @@ struct DuctFlow {
 struct SiteSource {
     site: ExpansionSite,
     jet: crate::jet_noise::DuctJet,
+    silencer: crate::jet_noise::SilencerFlow,
 }
 
 impl DuctFlow {
@@ -1363,10 +1423,12 @@ impl DuctFlow {
             .map(|(i, site)| SiteSource {
                 site,
                 jet: crate::jet_noise::DuctJet::new(0xD0C7_F10E ^ (i as u64 + 1)),
+                silencer: crate::jet_noise::SilencerFlow::new(0x5_11E7_CE70 ^ (i as u64 + 1)),
             })
             .collect();
         Self {
             gain: 0.0,
+            silencer_gain: 0.0,
             sites,
             given: Vec::new(),
             exit: true,
@@ -1390,7 +1452,15 @@ impl DuctFlow {
         let rho = crate::gas::GAMMA * crate::units::ATM_PA / (c * c);
         let a_jet = 0.25 * std::f64::consts::PI * src.site.d_jet * src.site.d_jet;
         let u = crate::jet_noise::duct_jet_speed(m_dot, p, c, a_jet);
-        self.gain * src.jet.step(u, rho, c, src.site.d_jet, src.site.d_down, dt)
+        match src.site.flow {
+            SiteFlow::Jet if self.gain > 0.0 => {
+                self.gain * src.jet.step(u, rho, c, src.site.d_jet, src.site.d_down, dt)
+            }
+            SiteFlow::Silencer { eta_db } if self.silencer_gain > 0.0 => {
+                self.silencer_gain * src.silencer.step(eta_db, u, rho, c, p, src.site.d_jet, dt)
+            }
+            _ => 0.0,
+        }
     }
 }
 
@@ -2170,10 +2240,18 @@ impl ExhaustNet {
         }
     }
 
-    /// The engine speed, rpm, that a bypass valve follows (it opens above its `open_rpm`).
+    /// The engine speed, rpm, that a bypass valve follows (it opens above its `open_rpm`), and
+    /// the cycle the silencers' flow speed is averaged over ([`SiteFlow::Silencer`]).
     pub fn set_engine_speed(&mut self, rpm: f64) {
         if let Some(sh) = &mut self.shared {
             sh.set_engine_speed(rpm);
+        }
+        if rpm > 0.0 {
+            // one four-stroke cycle
+            let cycle_s = 120.0 / rpm;
+            for src in &mut self.duct_flow.sites {
+                src.silencer.set_mean_window(cycle_s);
+            }
         }
     }
 
@@ -2248,6 +2326,12 @@ impl ExhaustNet {
         self.duct_flow.gain = gain.max(0.0);
     }
 
+    /// The silencers' gas flow noise mix ([`SiteFlow::Silencer`]): 1 = Green & Smith's measured
+    /// level, 0 = off.
+    pub fn set_silencer_flow(&mut self, gain: f64) {
+        self.duct_flow.silencer_gain = gain.max(0.0);
+    }
+
     /// Whether the open end makes duct flow noise (default yes). The engine turns it off: what
     /// leaves a tail pipe into the air is a free jet, whose mixing noise is `sound.flow_noise`'s
     /// ([`crate::jet_noise::JetNoise`], SAE ARP876); the in-duct law of the other sites does not
@@ -2306,7 +2390,7 @@ impl ExhaustNet {
         let mut radiated = 0.0;
         let dt = self.dt;
         let df = &mut self.duct_flow;
-        let noise = df.gain > 0.0;
+        let noise = df.gain > 0.0 || df.silencer_gain > 0.0;
         for (k, (b, tail_out)) in self
             .branches
             .iter_mut()
@@ -2498,7 +2582,7 @@ impl ExhaustNet {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExpansionSite, SiteAt, expansion_sites};
+    use super::{ExpansionSite, SiteAt, SiteFlow, expansion_sites};
 
     fn site(branch: Option<usize>, at: SiteAt, d_jet: f64, d_down: f64) -> ExpansionSite {
         ExpansionSite {
@@ -2506,6 +2590,7 @@ mod tests {
             at,
             d_jet,
             d_down,
+            flow: SiteFlow::Jet,
         }
     }
 
@@ -2630,7 +2715,9 @@ mod tests {
         let on = steady_inline4(
             |n| {
                 n.set_duct_flow(1.0);
-                n.set_site_flows(&[(-0.02, crate::units::ATM_PA); 6]);
+                n.set_silencer_flow(1.0);
+                let sites = n.duct_sites();
+                n.set_site_flows(&vec![(-0.02, crate::units::ATM_PA); sites]);
             },
             0.03,
         );
@@ -2707,16 +2794,30 @@ mod tests {
                 "{at:?}"
             );
         }
-        assert_eq!(got.len(), 10 + 4 + 1);
+        // each bank's perforated can (0.25 m, 70 mm tube in a 76 mm shell, after_collector
+        // index 14, its outlet the step into index 15): Green & Smith's perforate at 8 %, L/D 3.571: 70.714 + 14.286 = 85.0 dB
+        let cans: Vec<_> = got
+            .iter()
+            .filter(|s| s.at == SiteAt::Segment { index: 15 })
+            .collect();
+        assert_eq!(cans.len(), 2);
+        for c in &cans {
+            assert_eq!((c.d_jet, c.d_down), (0.07, 0.07));
+            assert!(
+                matches!(c.flow, SiteFlow::Silencer { eta_db } if (eta_db - 85.0).abs() < 1e-3),
+                "{c:?}"
+            );
+        }
+        assert_eq!(got.len(), 10 + 4 + 2 + 1);
         assert!(!got.iter().any(|s| s.at == SiteAt::MergeJunction));
         let exits: Vec<_> = got.iter().filter(|s| s.at == SiteAt::Exit).collect();
         assert_eq!(exits.len(), 1);
         assert_eq!(exits[0].branch, None);
         assert!((exits[0].d_jet - 0.138_564_064_605_510_18).abs() < 1e-12);
         // the second bank's collector sites carry cylinders 6–10 (indices 5–9), after the
-        // first bank's five and its two cone steps
-        assert_eq!(got[7].at, SiteAt::Collector { primary: 5 });
-        assert_eq!(got[7].branch, Some(1));
+        // first bank's five, its two cone steps and its can
+        assert_eq!(got[8].at, SiteAt::Collector { primary: 5 });
+        assert_eq!(got[8].branch, Some(1));
     }
 
     #[test]
@@ -2736,7 +2837,170 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_chamber_is_a_site_and_a_straight_through_one_is_not() {
+    fn silencers_are_sites_with_green_and_smith_efficiency() {
+        // a perforated straight-through can (0.3 m, 50 mm tube: L/D 6) and an empty one (0.25 m
+        // entered from that 50 mm tube: L/D 5), then the tail. Perforate at the 8 % of
+        // `silencer2d::Perforate`: 70.0 + 0.34·2.1 + 4·6 = 94.714 dB (Onorati eq. 6.37, Fig. 6.45);
+        // the chamber 81.7 dB (Fig. 6.43 at L/D 5)
+        let mut ex = crate::engine::EngineDef::inline4().exhaust;
+        ex.after_collector = vec![
+            super::Segment::Muffler {
+                length_m: 0.3,
+                diameter_m: 0.15,
+                tube_diameter_m: 0.05,
+                packing_resistivity: 16000.0,
+                packing_porosity: 0.95,
+            },
+            super::Segment::Muffler {
+                length_m: 0.25,
+                diameter_m: 0.15,
+                tube_diameter_m: 0.0,
+                packing_resistivity: 0.0,
+                packing_porosity: 1.0,
+            },
+            super::Segment::Pipe {
+                length_m: 0.5,
+                diameter_m: 0.05,
+            },
+        ];
+        // each at its outlet, where Green & Smith measured what leaves it: the tube's at the step
+        // into the empty can (index 1), the can's at the step into the tail (index 2)
+        let got = expansion_sites(&ex, 4);
+        let at = |index| {
+            got.iter()
+                .find(|s| s.at == SiteAt::Segment { index } && s.flow != SiteFlow::Jet)
+        };
+        assert!(at(0).is_none());
+        let tube = at(1).expect("the perforated tube is a site");
+        assert_eq!((tube.d_jet, tube.d_down), (0.05, 0.05));
+        match tube.flow {
+            SiteFlow::Silencer { eta_db } => assert!((eta_db - 94.714).abs() < 1e-3, "{eta_db}"),
+            SiteFlow::Jet => panic!("the tube is a perforate"),
+        }
+        let can = at(2).expect("the empty can is a site");
+        assert_eq!((can.d_jet, can.d_down), (0.05, 0.15));
+        match can.flow {
+            SiteFlow::Silencer { eta_db } => assert!((eta_db - 81.7).abs() < 0.3, "{eta_db}"),
+            SiteFlow::Jet => panic!("the can is an expansion chamber"),
+        }
+        // the collector's jets stay jets
+        assert!(
+            got.iter()
+                .filter(|s| matches!(s.at, SiteAt::Collector { .. }))
+                .all(|s| s.flow == SiteFlow::Jet)
+        );
+    }
+
+    #[test]
+    fn the_silencer_flow_averages_over_one_engine_cycle() {
+        // Onorati §6.12 takes the cycle-mean gas velocity: one four-stroke cycle, 120/rpm s,
+        // is 20 ms at 6000 rpm and 0.15 s at 800; a speed of nothing keeps the last window
+        let mut def = crate::engine::EngineDef::inline4();
+        def.exhaust.after_collector = vec![super::Segment::Muffler {
+            length_m: 0.3,
+            diameter_m: 0.15,
+            tube_diameter_m: 0.05,
+            packing_resistivity: 16000.0,
+            packing_porosity: 0.95,
+        }];
+        let mut net = super::ExhaustNet::new(&def.exhaust, 4, 1.0 / 48_000.0);
+        let windows = |n: &super::ExhaustNet| -> Vec<f64> {
+            n.duct_flow
+                .sites
+                .iter()
+                .map(|s| s.silencer.mean_window())
+                .collect()
+        };
+        net.set_engine_speed(6000.0);
+        assert!(
+            windows(&net).iter().all(|&w| (w - 0.02).abs() < 1e-12),
+            "{:?}",
+            windows(&net)
+        );
+        net.set_engine_speed(800.0);
+        assert!(windows(&net).iter().all(|&w| (w - 0.15).abs() < 1e-12));
+        net.set_engine_speed(0.0);
+        assert!(windows(&net).iter().all(|&w| (w - 0.15).abs() < 1e-12));
+    }
+
+    #[test]
+    fn the_silencers_have_their_own_mix() {
+        // the can of a_perforated_can_makes_green_and_smith_noise and the collector's jets: each
+        // source answers to its own gain only
+        let mut ex = crate::engine::EngineDef::inline4().exhaust;
+        ex.after_collector = vec![
+            super::Segment::Muffler {
+                length_m: 0.3,
+                diameter_m: 0.15,
+                tube_diameter_m: 0.05,
+                packing_resistivity: 16000.0,
+                packing_porosity: 0.95,
+            },
+            super::Segment::Pipe {
+                length_m: 0.5,
+                diameter_m: 0.05,
+            },
+        ];
+        let dt = 1.0 / 48_000.0;
+        let loud = |jets: f64, silencers: f64, at: SiteAt| {
+            let mut df = super::DuctFlow::new(&ex, 4);
+            (df.gain, df.silencer_gain) = (jets, silencers);
+            let i = df.sites.iter().position(|s| s.site.at == at).expect("site");
+            (0..4800)
+                .map(|_| df.pressure(i, 0.12, 0.0, 500.0, dt).abs())
+                .sum::<f64>()
+        };
+        let can = SiteAt::Segment { index: 1 };
+        let jet = SiteAt::Collector { primary: 0 };
+        assert!(loud(0.0, 1.0, can) > 0.0);
+        assert_eq!(loud(1.0, 0.0, can), 0.0);
+        assert!(loud(1.0, 0.0, jet) > 0.0);
+        assert_eq!(loud(0.0, 1.0, jet), 0.0);
+    }
+
+    #[test]
+    fn a_perforated_can_makes_green_and_smith_noise() {
+        // the can of silencers_are_sites_with_green_and_smith_efficiency (η_W 94.714 dB, 50 mm
+        // tube) carrying 0.12 kg/s of gas of c 500 m/s at an atmosphere: ρ = γp/c² = 0.56742,
+        // u = 0.12/(ρ·π/4·0.05²) = 107.71 m/s, T = c²/γR = 622.2 K. L_W = 94.714 + 28.808
+        // − 48.894 − 26.021 + 91.451 − 26.9 = 113.159 dB = 0.20696 W (Onorati eq. 6.36); W each
+        // way through 1 m², per octave of eight: (W/8)·ρc = 7.3396 Pa²
+        let mut ex = crate::engine::EngineDef::inline4().exhaust;
+        ex.after_collector = vec![
+            super::Segment::Muffler {
+                length_m: 0.3,
+                diameter_m: 0.15,
+                tube_diameter_m: 0.05,
+                packing_resistivity: 16000.0,
+                packing_porosity: 0.95,
+            },
+            super::Segment::Pipe {
+                length_m: 0.5,
+                diameter_m: 0.05,
+            },
+        ];
+        let mut df = super::DuctFlow::new(&ex, 4);
+        df.silencer_gain = 1.0;
+        let i = df
+            .sites
+            .iter()
+            .position(|s| s.site.at == SiteAt::Segment { index: 1 })
+            .expect("the can's site");
+        let dt = 1.0 / 48_000.0;
+        let x: Vec<f64> = (0..48_000)
+            .map(|_| df.pressure(i, 0.12, 0.0, 500.0, dt))
+            .collect();
+        // band_power sums |X|²/N² over 50 Hz bins: × 2·50·N·dt is the band's mean square
+        let n = x.len() as f64;
+        let octave = band_power(&x, dt, 1000.0, 2000.0) * 2.0 * 50.0 * n * dt;
+        assert!(
+            (10.0 * (octave / 7.3396).log10()).abs() < 1.0,
+            "{octave} Pa²"
+        );
+    }
+
+    #[test]
+    fn an_empty_chamber_is_a_site_and_a_straight_through_one_no_jet() {
         let mut ex = crate::engine::EngineDef::inline4().exhaust;
         ex.after_collector = vec![
             super::Segment::Muffler {
@@ -2759,9 +3023,18 @@ mod tests {
             },
         ];
         let got = expansion_sites(&ex, 4);
-        // the 55 mm collector into the 50 mm tube: no; the tube into the empty 150 mm can: yes
-        assert!(!got.iter().any(|s| s.at == SiteAt::Segment { index: 0 }));
-        assert!(got.contains(&site(Some(0), SiteAt::Segment { index: 1 }, 0.05, 0.15)));
+        // the 55 mm collector into the 50 mm tube: no jet (the tube is a perforate site,
+        // silencers_are_sites_with_green_and_smith_efficiency); the empty 150 mm can entered
+        // from the tube: a site, at its outlet
+        assert!(
+            !got.iter()
+                .any(|s| s.at == SiteAt::Segment { index: 0 } && s.flow == SiteFlow::Jet)
+        );
+        assert!(
+            got.iter().any(
+                |s| s.at == SiteAt::Segment { index: 2 } && (s.d_jet, s.d_down) == (0.05, 0.15)
+            )
+        );
     }
 
     #[test]

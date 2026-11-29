@@ -3112,6 +3112,7 @@ impl Engine {
                     ));
                     if let Some(n) = &mut self.net {
                         n.set_duct_flow(self.def.sound.duct_flow);
+                        n.set_silencer_flow(self.def.sound.silencer_flow);
                         n.set_duct_exit(false);
                         if self.fidelity.silencer_flow {
                             n.follow_flow_in_silencers();
@@ -3138,7 +3139,10 @@ impl Engine {
                         f.follow_flow_in_silencers();
                     }
                 }
-                if self.def.sound.valve_jet <= 0.0 && self.def.sound.duct_flow <= 0.0 {
+                if self.def.sound.valve_jet <= 0.0
+                    && self.def.sound.duct_flow <= 0.0
+                    && self.def.sound.silencer_flow <= 0.0
+                {
                     self.jet_net = None;
                 } else if self.jet_net.as_ref().is_none_or(|n| n.dt != dt) {
                     self.jet_net = Some(ExhaustNet::with_memo(
@@ -3150,6 +3154,7 @@ impl Engine {
                     ));
                     if let Some(n) = &mut self.jet_net {
                         n.set_duct_flow(self.def.sound.duct_flow);
+                        n.set_silencer_flow(self.def.sound.silencer_flow);
                         n.set_duct_exit(false);
                     }
                     self.jet_flows = vec![0.0; self.cyl.len()];
@@ -3794,6 +3799,7 @@ impl Engine {
                         turbine_dp_dm,
                     });
                     j.prepare(&self.tail_mach, mean);
+                    j.set_engine_speed(rpm);
                     // the duct flow noise rides the jet net on the FV gas's own flow
                     fv.site_flows(&mut self.site_flows);
                     j.set_site_flows(&self.site_flows);
@@ -9237,8 +9243,10 @@ mod tests {
             let mut d = EngineDef::inline4();
             d.sound = sound;
             // over linear pipes: a steepening exhaust's shocks carry highs of their own, and
-            // the textures' share of them is what this test is not about
+            // the textures' share of them is what this test is not about; nor the silencers'
+            // flow noise, a broadband source of its own
             d.exhaust.steepening = false;
+            d.sound.silencer_flow = 0.0;
             let mut e = Engine::new(d, 5000.0, 1);
             let c = Controls {
                 throttle,
@@ -9622,7 +9630,7 @@ mod tests {
             d.exhaust.model = model;
             let s = &mut d.sound;
             (s.flow_noise, s.block, s.mechanical, s.combustion_jitter) = (0.0, 0.0, 0.0, 0.0);
-            s.duct_flow = 0.0;
+            (s.duct_flow, s.silencer_flow) = (0.0, 0.0);
             (s.main_bearings, s.piston_slap) = (0.0, 0.0);
             s.valve_jet = jet;
             let rpm = 6000.0;
@@ -10692,6 +10700,9 @@ mod tests {
         let s = &mut d.sound;
         (s.intake, s.block, s.mechanical) = (0.0, 0.0, 0.0);
         (s.piston_slap, s.main_bearings) = (0.0, 0.0);
+        // the jet law and Davies' 2nd order: the silencers' own flow noise (Green & Smith) is
+        // another source, measured by its own tests
+        s.silencer_flow = 0.0;
         s.ground = true;
         let f = rpm / 60.0 * d.cylinders as f64 / 2.0;
         let mut e = Engine::new(d, rpm, 1);

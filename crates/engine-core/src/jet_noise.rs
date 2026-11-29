@@ -372,7 +372,8 @@ pub fn chamber_flow_eta_db(l_over_d: f64) -> f64 {
 
 /// Green & Smith's efficiency factor η_W of an expansion chamber bridged by a perforated tube of
 /// 3 mm holes, dB, at open-area ratio `porosity` (0–1) and perforated length over the tube's
-/// diameter `l_over_d` (Onorati, eq. 6.37 and Fig. 6.45).
+/// diameter `l_over_d` (Onorati, eq. 6.37 and Fig. 6.45; past Fig. 6.44's L/D 6, in proportion
+/// to the length).
 pub fn perforate_flow_eta_db(porosity: f64, l_over_d: f64) -> f64 {
     let sigma = 100.0 * porosity.max(0.0);
     let eta0 = if sigma < 5.9 {
@@ -382,8 +383,23 @@ pub fn perforate_flow_eta_db(porosity: f64, l_over_d: f64) -> f64 {
     } else {
         74.8 + 0.45 * (sigma - 20.0)
     };
-    eta0 + 4.0 * l_over_d.max(0.0)
+    // eq. 6.37 over the figure's range; past it each extra hole adds its own monopole (Nelson;
+    // Tsui & Flandro, in Onorati §6.12), so the power grows with the length, not 4 dB per L/D
+    let x = l_over_d.max(0.0);
+    let reach = PERFORATE_LD_MAX;
+    if x <= reach {
+        eta0 + 4.0 * x
+    } else {
+        eta0 + 4.0 * reach + 10.0 * (x / reach).log10()
+    }
 }
+
+/// The flow-speed mean's window until the engine speed is known, s: one four-stroke cycle at
+/// 1000 rpm ([`SilencerFlow::set_mean_window`]).
+const DEFAULT_MEAN_S: f64 = 0.12;
+
+/// The largest perforated length over diameter in Onorati's Fig. 6.44.
+const PERFORATE_LD_MAX: f64 = 6.0;
 
 /// The gas flow noise of one silencer element ([`green_smith_power_w`]) as the plane-wave
 /// pressure it sends each way into a duct of **1 m²** (the caller scales it by 1/√A of each
@@ -400,6 +416,10 @@ pub struct SilencerFlow {
     sections: [PinkSection; PINK_SECTIONS],
     norm: f64,
     dt: f64,
+    /// The flow speed averaged over about one engine cycle, m/s ([`SilencerFlow::set_mean_window`]),
+    /// and that window, s; NaN until the first step.
+    u_mean: f64,
+    mean_s: f64,
 }
 
 /// One first-order section (1 + s/Ω_z)/(1 + s/Ω_p) by the bilinear transform, pre-warped at both
@@ -464,6 +484,22 @@ impl SilencerFlow {
             sections: [PinkSection::default(); PINK_SECTIONS],
             norm: 0.0,
             dt: 0.0,
+            u_mean: f64::NAN,
+            mean_s: DEFAULT_MEAN_S,
+        }
+    }
+
+    /// The window of [`SilencerFlow::set_mean_window`], s.
+    pub fn mean_window(&self) -> f64 {
+        self.mean_s
+    }
+
+    /// The time, s, the flow speed is averaged over: one engine cycle (`120/rpm`). Green & Smith
+    /// measured on steady flow and Onorati (§6.12) applies eq. 6.36 with the mean gas velocity
+    /// of the unsteady simulation; the speed's pulses would add ⟨u^4.5⟩ over ⟨u⟩^4.5 instead.
+    pub fn set_mean_window(&mut self, s: f64) {
+        if s > 0.0 {
+            self.mean_s = s;
         }
     }
 
@@ -493,9 +529,11 @@ impl SilencerFlow {
         self.dt = dt;
     }
 
-    /// One step of `dt` for flow at `u` m/s (+ downstream) in a duct of diameter `d`, in gas of
+    /// One step of `dt` for flow at `u` m/s (+ downstream; its mean over the window sets the power) in a duct of diameter `d`, in gas of
     /// density `rho`, sound speed `c` and pressure `p` (Pa), for an element of efficiency factor
-    /// `eta_db`: the pressure, Pa, sent each way into a 1 m² duct.
+    /// `eta_db`: the pressure, Pa, sent each way into a 1 m² duct, each carrying W: Green & Smith
+    /// measured what leaves the element downstream (Onorati eq. 6.38, "at the exit to the
+    /// silencer"), and a compact source sends as much back.
     #[allow(clippy::too_many_arguments)]
     pub fn step(&mut self, eta_db: f64, u: f64, rho: f64, c: f64, p: f64, d: f64, dt: f64) -> f64 {
         if self.dt != dt {
@@ -503,12 +541,17 @@ impl SilencerFlow {
         }
         let x = white(&mut self.rng);
         let y = self.sections.iter_mut().fold(x, |v, q| q.process(v)) * self.norm;
+        // a one-pole mean over the window, started at the first speed it is given
+        if self.u_mean.is_nan() {
+            self.u_mean = u;
+        }
+        self.u_mean += (1.0 - (-dt / self.mean_s).exp()) * (u - self.u_mean);
         let t = c * c / (crate::gas::GAMMA * crate::gas::R_AIR);
-        let w = green_smith_power_w(eta_db, p, t, d, u);
+        let w = green_smith_power_w(eta_db, p, t, d, self.u_mean);
         if w <= 0.0 {
             return 0.0;
         }
-        plane_wave_rms_pa(w, rho * c, 1.0) * y
+        plane_wave_rms_pa(2.0 * w, rho * c, 1.0) * y
     }
 }
 
@@ -641,8 +684,9 @@ mod tests {
     #[test]
     fn silencer_flow_noise_carries_green_and_smith_power() {
         // η_W 85, 1 atm, 75 m/s in 70 mm of gas at c 530 m/s (T = c²/γR = 699.0 K), ρ 0.5:
-        // W ≈ 6.92 mW (green_smith_flow_noise_by_hand, at 699 K: +0.01 dB); each way W/2 through
-        // 1 m², spread over 8 octaves: p² per octave = (W/8)·ρc/2 = 6.92e-3/8·265/2 = 0.1146 Pa²
+        // W ≈ 6.92 mW (green_smith_flow_noise_by_hand, at 699 K: +0.01 dB); W each way through
+        // 1 m² (what leaves the element downstream, and as much back), spread over 8 octaves:
+        // p² per octave = (W/8)·ρc = 6.92e-3/8·265 = 0.2292 Pa²
         let (x, dt) = silencer_flow_run(75.0);
         let mean = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
             .iter()
@@ -650,12 +694,39 @@ mod tests {
             .sum::<f64>()
             / 6.0;
         assert!(
-            (10.0 * (mean / 0.1146).log10()).abs() < 1.0,
+            (10.0 * (mean / 0.2292).log10()).abs() < 1.0,
             "{mean} Pa² per octave"
         );
         // no flow, or flow back: silent
         assert!(silencer_flow_run(0.0).0.iter().all(|&v| v == 0.0));
         assert!(silencer_flow_run(-30.0).0.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn silencer_flow_noise_follows_the_cycle_mean_velocity() {
+        // Onorati §6.12 applies eq. 6.36 with "the mean gas velocity ... determined from the
+        // unsteady values" of the simulation, as Green & Smith measured on steady flow: flow
+        // pulsing 75·(1 + sin 2π·50 t) m/s, averaged over 0.04 s (two pulses), carries the
+        // power of a steady 75 m/s, 0.2292 Pa² per octave (above). Its instantaneous speed
+        // would give ⟨(1 + sin)^4.5⟩ = 2^4.5·Γ(5)/(√π·Γ(5.5)) = 5.853 times that, +7.7 dB.
+        let dt = 1.0 / 96_000.0;
+        let mut s = SilencerFlow::new(7);
+        s.set_mean_window(0.04);
+        let x: Vec<f64> = (0..96_000)
+            .map(|k| {
+                let u = 75.0 * (1.0 + (2.0 * PI * 50.0 * k as f64 * dt).sin());
+                s.step(85.0, u, 0.5, 530.0, 101_325.0, 0.07, dt)
+            })
+            .collect();
+        let mean = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
+            .iter()
+            .map(|&f| octave_power(&x, dt, f))
+            .sum::<f64>()
+            / 6.0;
+        assert!(
+            (10.0 * (mean / 0.2292).log10()).abs() < 1.0,
+            "{mean} Pa² per octave"
+        );
     }
 
     #[test]
@@ -686,6 +757,9 @@ mod tests {
         // 65.8 dB at 4.2 % (the first line's start); 74.8 + 0.45·7 + 4 = 81.95 at 27 %, L/D 1
         assert!((perforate_flow_eta_db(0.042, 0.0) - 65.8).abs() < 1e-9);
         assert!((perforate_flow_eta_db(0.27, 1.0) - 81.95).abs() < 1e-9);
+        // past the figure's L/D 6, power grows with the holes (each a monopole, Onorati §6.12):
+        // at 8 %, L/D 9: 70.714 + 24 + 10 log(9/6) = 96.475 dB, not 70.714 + 36
+        assert!((perforate_flow_eta_db(0.08, 9.0) - 96.475).abs() < 1e-3);
     }
 
     #[test]

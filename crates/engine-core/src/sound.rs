@@ -60,6 +60,15 @@ pub struct SoundDef {
     /// Holland 1999 §4) at each site's own instantaneous flow. 1 = that law at the one
     /// calibrated K, 0 = off.
     pub duct_flow: f64,
+    /// Gas flow noise of the silencers' expansion chambers and perforated tubes
+    /// ([`crate::jet_noise::SilencerFlow`]): Green & Smith's measured efficiency factor per
+    /// element, W ∝ u^4.5, spread as pink noise over 63 Hz–8 kHz (Onorati in Winterbone &
+    /// Pearson, *Design Techniques for Engine Manifolds*, 1999, §6.12), at each element's flow
+    /// averaged over one engine cycle. 1 = that law, 0 = off (the chambers are then silent; the
+    /// other expansions keep `duct_flow`). Off by default: at 1 the K20A's and the RENESIS's
+    /// broadband treble sits 20 dB over every real exterior recording's (`spectral_gate`
+    /// 2026-11-29, docs/FACTS.md).
+    pub silencer_flow: f64,
     /// Main bearings struck across their oil clearance at each load reversal, heard through
     /// the block ([`crate::mechanical`]): 1 = the measured petrol engine's mechanical noise
     /// (Lalor et al. 1980, shared with `piston_slap`), 0 = none.
@@ -169,6 +178,7 @@ impl Default for SoundDef {
             intake: 1.0,
             valve_jet: 1.0,
             duct_flow: 1.0,
+            silencer_flow: 0.0,
             main_bearings: 1.0,
             piston_slap: 1.0,
             block: 1.0,
@@ -371,6 +381,20 @@ mod tests {
         assert_eq!(old.duct_flow, 1.0);
         let s = SoundDef {
             duct_flow: 0.5,
+            ..SoundDef::default()
+        };
+        let json: SoundDef = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        let yaml: SoundDef =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&s).unwrap()).unwrap();
+        assert_eq!((json, yaml), (s.clone(), s));
+    }
+
+    #[test]
+    fn the_silencer_flow_round_trips_and_old_files_do_not_hear_it() {
+        let old: SoundDef = serde_yaml_ng::from_str("reverb: 0.2\n").unwrap();
+        assert_eq!(old.silencer_flow, 0.0);
+        let s = SoundDef {
+            silencer_flow: 0.5,
             ..SoundDef::default()
         };
         let json: SoundDef = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();

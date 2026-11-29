@@ -959,3 +959,27 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   - `honda-k20a`, 8000 rev/min (tail 143 m/s): 7.5–10 dB and 10.5–13 dB. Its treble already fits its
     recordings, so this would overshoot. Unresolved: it needs the K20A's real silencer elements and recording
     conditions.
+- **Green & Smith's silencer flow noise, built per element, makes the K20A and the RENESIS 20 dB too windy
+  (2026-11-29; `sound.silencer_flow`, off by default; logs `scratch-refs/wp/gates-gs1.log`, `gates-gs2.log`)**:
+  `jet_noise::SilencerFlow` puts eq. 6.36 at each muffler's outlet: η_W per element (chamber: Fig. 6.43 by
+  L/D; perforate: η_W0(σ) + 4 L/D, Fig. 6.44 runs to L/D 6, beyond it + 10 log(L/D / 6)), pink over
+  63 Hz–8 kHz, W each way. Onorati (§6.12) takes u as "the mean gas velocity … determined from the unsteady
+  values" of the simulation, so the power follows the flow averaged over one cycle (120/rpm, one-pole);
+  the instantaneous speed would add ⟨u^4.5⟩/⟨u⟩^4.5 (5.85, +7.7 dB, for u ∝ 1 + sin). Results, held WOT,
+  `spectral_gate` broadband treble share 2–8 kHz (real exterior pool: median −24.7 dB, most extreme
+  −10.8, bound −21.1):
+  - `honda-k20a`: −16.9 dB without the source; −1.2 with it, on instantaneous u and on the cycle mean alike
+    (the floor is then most of the window's energy, so a few dB of source level do not move it). Low-mid
+    wind −6.0 (bound −9.0).
+  - `mazda-renesis`: −39.7 without; −1.7 with. Low-mid −10.8 → −4.9.
+  - `lfa-v10`: unchanged (−21.9): its sources sit ≈ 25 dB of path loss before the tips.
+  - `a_road_exhaust_takes_at_least_what_silencing_took_off_a_trucks_drive_by`: the K20A's road exhaust
+    then takes 14.3 dB(A) off its plain pipe; Raff & Perry's floor is 18.
+  So applied as Onorati describes, the law overshoots real cars by ≥ 20 dB in every band from 150 Hz up.
+  A source 20 dB weaker would also be too weak to fill the RENESIS's 2–8 kHz. Against it on cold flow:
+  Davies & Holland 2001 measured 25–30 mW from one chamber at M 0.2, the broadband background one to two
+  orders under the resonant peaks. Eq. 6.36 with η_W 82, 50 mm, 68.6 m/s, 293 K gives 5.4 mW. The law fits
+  a cold rig. What it says about hot, fast, pulsing flow is untested here.
+  Onorati contradicts himself on perforates. His text says a perforated straight-through duct "drastically
+  reduces" flow noise. His Fig. 6.44 gives it η_W up to 94, 12 dB over the best chamber; the K20A's
+  can sits there. Settling it needs Green & Smith 1988 and Kunz & Garcia (SAE 950546), not in `papers/`.
