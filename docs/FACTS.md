@@ -1053,3 +1053,19 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   −23.5 / −23.1; line share 1.5–4 kHz 82 % against 66 / 67 %). "Right from the exhaust" (`pm7E5F7K_ms`, 3–5
   krpm only) is 13 dB brighter than the render at 3 m and 30° (2–4 kHz −7.1 / −6.5 against −20.7 / −15.9).
   No clip's microphone stands where the model's ear does, so the 6–13 dB "gap" of 2026-11-28 is not shown.
+- **Why the model's treble is more periodic than the recordings': turbulence on the way to the microphone
+  (2026-11-30, hand estimates, no code)**: Ostashev & Wilson, *Acoustics in Moving Inhomogeneous Media* (2016,
+  `papers/books`), §7.5.1, eq. 7.184–7.185: the mean (coherent) field decays as e^{−γx}, γ = (√π Γ(5/6)/(4Γ(1/3)))
+  k² (σ_T² L_T/T0² + 4σ_v² L_v/c0²) (von Kármán; the factor is 0.1866). Their §7.6.1 jet experiment (σ_v = 0.217·v,
+  L_v = 8.97 cm, 25 kHz, v ≈ 10 m/s) gives 0.56 m⁻¹ by hand against the measured 0.35–2.13. The coherent share
+  of the intensity left after a path x is e^{−2γx}:
+  - Air near the ground (σ_T ≈ 0.3 K, σ_v ≈ 0.5 m/s, L ≈ 1 m; assumed typical values): γ ≈ 0.0095 m⁻¹ at 4 kHz,
+    ∝ f². At the model's 3 m: 94 % at 4 kHz; at 20–30 m: 57–68 % at 4 kHz, 80–86 % at 2.5 kHz.
+  - The tips' hot plume (950 K jet, σ_T ≈ 100 K on ≈ 600 K, σ_v ≈ 9 m/s, L ≈ 4 cm; assumed from jet shear-layer
+    scalings, not measured here): γ ≈ 0.69 m⁻¹ at 4 kHz. The ear at 3 m and 30° leaves the plume after ≈ 0.1 m
+    (87 % at 4 kHz); an ear on the axis stays in it for 1–2 m (≤ 25 %).
+  - The cycle-to-cycle gas temperature along the pipes (σ_c/c ≈ 1 %, 0.3 m slugs, 3 m): ≈ 76 % at 4 kHz, 90 % at
+    2.5 kHz, and the FV exhaust already carries the part combustion jitter drives (exhaust-only line share
+    1.5–4 kHz 75.3 → 73.5 % with `combustion_jitter` on).
+  So the line share's gap (render 82 %, Lexus's clips 66 % at 1.5–4 kHz) is what a microphone 20–30 m away or
+  near the tips' axis would see, not something the engine at 3 m and 30° should show. Not implemented.
