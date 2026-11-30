@@ -1022,3 +1022,24 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     RENESIS's pool wind FAIL is known and accepted on the branch.
   - Unchanged: the LFA's 2–8 kHz gap (its cans' η was 85 and is now 65; neither reached the tips). The
     RENESIS's pitch FAIL (fundamental −11.2 dB at 7650–8550 rpm) is the same without the source.
+- **What main's LFA had that the branch lacks, and where the real treble stands (2026-11-30,
+  `scratch-refs/lfa2k`, `bin-gs88` = 5cfdd21, `bin-main6204`; held 8500 rpm full load, 4 s, Reference)**:
+  - Five LFA clips (`yt/lfa`, positions unknown, one clipped) against `--render sweep`, same tracker as
+    `same_engine.py --fpr 5`. Band energy (lines + residual) re the window total, median of the clips,
+    6–7 / 7–8 / 8–9 krpm: 2–4 kHz −15.8 / −9.2 / −9.0, render −11.5 / −14.8 / −15.1, main −18.6 / −15.7 /
+    −16.5; 4–8 kHz −16.9 / −13.2 / −13.4, render −21.1 / −23.0 / −26.3, main −24.8 / −20.1 / −21.8. The
+    clips' treble rises with speed, the render's falls. Line share 1.5–4 kHz (`same_engine`): clips
+    25–50 %, main 41–42 %, branch 66–88 %.
+  - One source at 0 on the branch (dB, absolute): `silencer_flow`, `duct_flow` + `valve_jet`,
+    `flow_noise` and `intake` each move 2–8 kHz by ≤ 0.4 dB. The mechanical sources (`mechanical`,
+    `block`, `piston_slap`, `main_bearings`, `chamber_ring`) carry half the total at the ear (total
+    −3.0, 4–8 kHz −3.8). `combustion_jitter` 0 raises the 1.5–4 kHz line share from 56.6 to 67.7 %.
+  - Main at the same point: `intake` 0 takes the total from 53.7 to 44.9 dB and 0.15–2 kHz from 53.5
+    to 42.5; main's LFA was its open trumpets' intake, 11 dB over its exhaust. Its exhaust's 0.15–2 kHz
+    (42.5) equals the branch's (42.3). Its 4–8 kHz (34.7, 94 % off the firing multiples) is 19.5 dB
+    over the branch exhaust's (15.2) and stays with the intake or the mechanism off: the shock fronts
+    of pulses 2.6 times too big. On every half order both treble are mostly cycle-periodic (main
+    84 / 59 % at 1.5–4 / 4–8 kHz, branch exhaust 93 / 67 %; without jitter 95 / 86 and 98 / 82 %):
+    main's spread over all half orders, the branch's sits on the firing multiples.
+  - So the ear's loss on the LFA is two errors main had (an intake the car does not have, oversized
+    shocks), and the clips' 2–8 kHz is still 6–13 dB over both at 8–9 krpm from a source not found.
