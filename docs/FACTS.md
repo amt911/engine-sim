@@ -1086,3 +1086,44 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   The hot plume near the tips (the larger term by the estimates above) is not in: its temperature and velocity
   fluctuations need measured jet data (asked in PAPERS.md). Tests that compare samples to the bit or measure a
   source's periodicity run in still air (`wind_friction_m_s: 0.0`).
+- **A road exhaust tuned to Davies' 4th order kills the firing fundamental, and the K20A's orders were never short
+  (2026-11-30; patch `scratch-refs/rot/rd-concentric.patch`, logs `scratch-refs/rot/gates-rd.log`, `rot/tf`)**:
+  Davies & Holland, JSV 223 (1999), Fig. 1(c) (production 4-cylinder, 0.25 m, 45°, linear), digitized at 300 dpi:
+  2nd order 92.9 / 97.4 / 98.8 / 99.0 dB, 4th 89.7 / 92.6 / 92.0 / 96.0 at 4500 / 5000 / 5500 / 6000 rpm. The
+  branch's road exhaust (both boxes packed, dd04597) gives the inline4, K20A and EJ25 a mean 2nd order of 96.2 and
+  a mean 4th of 80.2 dB. Making the rear box a concentric-tube resonator (empty shell, 0.70 m) brought the 4th to
+  91.0, but its quarter-wave dome (≈ 175 Hz in hot gas) eats the firing line. Pitch gate, fundamental re the
+  strongest line (pool: median 0, extreme −2.4 dB): K20A −8.1 dB at 4620–5460 rpm, inline4 −12.9 at 5950–6650,
+  RENESIS −15.0 at 6750–7650. v8-crossplane wind −26.0 → −22.7. Rejected and reverted.
+  - `muffler_tf` (linear, volume-velocity source at the ports, K20A): the packed boxes cut the 4th order only
+    ≈ 3.4 dB more than the 2nd at 4500–6000 rpm (2f − f: −3.7 / −4.7 / −3.4 / −1.7 dB). Most of the deficit at
+    the tail comes from upstream of the silencers.
+  - At the ear, the deficit is not there. The K20A's own recordings (8 clips, `yt/*.wav`, `rot/py/ordp.py 2 1`)
+    put 2×, 3× and 4× the firing line at −8 … −14, −12 … −16 and −16 … −21 dB. The branch's held renders (ear15)
+    put them at −6 … −14, −6 … −12 and −5 … −13 dB. The intake carries the harmonics the tail lacks, so an
+    exhaust tuned to Davies at the tail would make the K20A brighter than its recordings.
+  - Port pressure: Winterbone & Pearson, *Theory* Fig. 8.9(a) (Worth 1.6 L, 4-2-1, 3500 rpm), read by eye, has
+    k = 8 (per 720°) at −2.9 dB re k = 4. The branch's `honda-k20a` port (`wp/k20-b-3500.f32`, 192 kHz) has
+    −24.4, main −13.1. The manifolds differ, so this does not show a defect. Note: the f32 dumps are at 192 kHz;
+    read at 48 kHz they show a false 4-cycle beat.
+- **The RENESIS's weak fundamental at 7000–8000 rpm is its block cancelling its exhaust at the ear (2026-11-30,
+  `bin-turb`, held full load, 4 s, `scratch-refs/rot/ren`)**:
+  - Bisected over saved binaries at 7500 rpm, fundamental level (2f0/3f0/4f0 re f0):
+    | Binary | f0 | 2f0 | 3f0 | 4f0 |
+    |---|---|---|---|---|
+    | main6204 | 52.4 | −1.8 | −1.0 | −2.5 |
+    | 3f9f2e6 | 51.9 | −0.9 | −0.4 | −2.2 |
+    | dd04597 | 47.8 | +2.8 | +3.9 | +1.3 |
+    | gs88 / turb | 41.9 | +9.3 | +9.8 | +8.5 |
+  - Ear height 1.6 m instead of 0.5 m (3e8fde4): f0 48.2. Single tail: f0 39.3. Intake off: f0 35.4.
+  - With `block` and `mechanical` off: f0 48.3 and harmonics −15.6 / −31.4 / −13.3. The rotary has no seat or
+    impact sources (`rotor.is_none()` gates them), so this is the combustion through the structure.
+  - Separated as phasors (on − off), at the ear by the tails, 7000 / 7500 / 8000 rpm:
+    - block f0 45.2 / 47.1 / 48.6 dB against the exhaust's 51.0 / 48.3 / 43.5, at −132 / −151 / −174°;
+    - block 2f0–4f0 46–53 dB against the exhaust's 17–41.
+  - So the RENESIS heard behind the car is its block's 0.5–1 kHz over a near-sinusoidal exhaust. Main hid this
+    under exhaust pulses 2.6× too big.
+  - RX-8 recordings (33 clips) at 6000–8000 rpm: 2f0 −6 … −8, 3f0 −7 … −11, 4f0 −13 … −14 dB re f0. Model:
+    exhaust alone −15 … −31, block-led total +9 … +11.
+  - Open: the block's structure response is the piston engines' (Priede/Lalor). No rotary housing data in
+    `papers/`.
