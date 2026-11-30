@@ -3005,7 +3005,10 @@ mod tests {
         };
         assert_eq!(run(false), (0.0, 0.0));
         let (valve, tail) = run(true);
-        assert!(valve > 1.0 && tail > 0.0, "bank B: valve {valve} Pa, tail {tail}");
+        assert!(
+            valve > 1.0 && tail > 0.0,
+            "bank B: valve {valve} Pa, tail {tail}"
+        );
     }
 
     #[test]

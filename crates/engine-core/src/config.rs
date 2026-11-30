@@ -662,8 +662,13 @@ mod tests {
         );
         invalid(
             &|e| {
-                e.exhaust.after_collector =
-                    vec![pipe.clone(), cross.clone(), pipe.clone(), cross.clone(), pipe.clone()]
+                e.exhaust.after_collector = vec![
+                    pipe.clone(),
+                    cross.clone(),
+                    pipe.clone(),
+                    cross.clone(),
+                    pipe.clone(),
+                ]
             },
             "two crossovers",
         );
