@@ -1377,6 +1377,7 @@ impl EngineDef {
             turbo: None,
         }
         .with_road_exhaust()
+        .with_h_pipe()
     }
 
     /// The ECU's spark advance (° BTDC) for a flame `flame_ratio` times as long in crank angle as
@@ -1421,6 +1422,45 @@ impl EngineDef {
             self.displacement_m3() / branches as f64,
             self.exhaust.tail_diameter_m,
         );
+        self
+    }
+
+    /// An H-pipe between the two banks' lines behind their catalysts: the stock crossover of
+    /// GM's LS3 cars (2010–15 Camaro SS, 2008–13 C6 Corvette; the aftermarket X-pipes sold for
+    /// them, BBK's, JEGS 30428, SLP's, replace "the factory H-pipe" there). ESTIMATE, no
+    /// drawing in hand: the tube 0.3 m long (the two pipes' spacing in the tunnel) of the pipes'
+    /// bore, 0.2 m behind the bricks, splitting the pipe that follows them.
+    fn with_h_pipe(mut self) -> Self {
+        use crate::exhaust::Segment;
+        let path = &mut self.exhaust.after_collector;
+        let cat = path
+            .iter()
+            .position(|s| matches!(s, Segment::Catalyst { .. }));
+        if let Some(i) = cat
+            && let Some(&Segment::Pipe {
+                length_m,
+                diameter_m,
+            }) = path.get(i + 1)
+        {
+            let first = 0.2f64.min(0.5 * length_m);
+            path.splice(
+                i + 1..i + 2,
+                [
+                    Segment::Pipe {
+                        length_m: first,
+                        diameter_m,
+                    },
+                    Segment::Crossover {
+                        length_m: 0.3,
+                        diameter_m,
+                    },
+                    Segment::Pipe {
+                        length_m: length_m - first,
+                        diameter_m,
+                    },
+                ],
+            );
+        }
         self
     }
 
@@ -8077,6 +8117,38 @@ mod tests {
         // 8 · π/4 · 0.094² · 0.081 = 4.4966e-3 m³ (Ferrari F136 F: 4,497 cc)
         assert_relative_eq!(d.displacement_m3(), 4.4966e-3, max_relative = 1e-4);
         assert_eq!(bank_intervals(&d), vec![vec![180.0; 4]; 2]);
+    }
+
+    #[test]
+    fn the_crossplane_crosses_its_banks_behind_the_catalysts() {
+        // GM's LS3 cars (2010–15 Camaro SS, 2008–13 C6) leave the factory with an H-pipe between
+        // the banks' lines behind the catalysts (the aftermarket X-pipes sold for them replace
+        // it). The preset's road line: 0.4 m pipe, catalyst, then 0.2 m, the 0.3 m balance tube
+        // of the pipes' 65 mm bore, and the remaining 0.8 m of the 1.0 m pipe on to the
+        // silencers.
+        use crate::exhaust::Segment;
+        let d = EngineDef::crossplane_v8();
+        let path = d.exhaust.path();
+        let cat = path
+            .iter()
+            .position(|s| matches!(s, Segment::Catalyst { .. }))
+            .unwrap();
+        let pipe = |length_m: f64| Segment::Pipe {
+            length_m,
+            diameter_m: 0.065,
+        };
+        assert_eq!(
+            path[cat + 1..cat + 4],
+            [
+                pipe(0.2),
+                Segment::Crossover {
+                    length_m: 0.3,
+                    diameter_m: 0.065
+                },
+                pipe(0.8)
+            ]
+        );
+        assert!(crate::config::validate(&d).is_ok());
     }
 
     #[test]

@@ -59,7 +59,9 @@ fn exit_diameter(path: &[Segment]) -> f64 {
                 *diameter_m
             }
         }
-        Some(Segment::Resonator { .. }) => exit_diameter(&path[..path.len() - 1]),
+        Some(Segment::Resonator { .. } | Segment::Crossover { .. }) => {
+            exit_diameter(&path[..path.len() - 1])
+        }
         None => 0.0,
     }
 }
@@ -470,6 +472,11 @@ pub enum Segment {
         neck_length_m: f64,
         volume_m3: f64,
     },
+    /// An H-pipe: a balance tube of `diameter_m` × `length_m` from this point of one bank's line
+    /// to the same point of the other's, between the segments before and after it (two
+    /// collectors, no merge). The waveguide exhaust only; the finite-volume one keeps the banks
+    /// apart, as it does a merge.
+    Crossover { length_m: f64, diameter_m: f64 },
     /// A silencer element whose maker published its transmission loss, `transmission_loss_db`
     /// as (frequency Hz, dB) points in rising frequency, carried on a straight bore of `bore_m`
     /// × `length_m` ([`crate::silencer2d::measured_eq`]: linear between points in log frequency,
@@ -735,7 +742,7 @@ impl ExhaustDef {
                     laminar +=
                         catalyst_resistance(length_m, diameter_m, cells_per_in2, wall_m, TAIL_T).0
                 }
-                Segment::Resonator { .. } => {}
+                Segment::Resonator { .. } | Segment::Crossover { .. } => {}
                 Segment::Measured {
                     length_m, bore_m, ..
                 } => friction += f * length_m / (bore_m * area(bore_m).powi(2)),
@@ -986,7 +993,7 @@ fn passage_diameter(seg: &Segment) -> Option<f64> {
         } else {
             diameter_m
         }),
-        Segment::Resonator { .. } => None,
+        Segment::Resonator { .. } | Segment::Crossover { .. } => None,
     }
 }
 
@@ -1117,7 +1124,7 @@ fn segments_duct(
     let mut starts = Vec::with_capacity(path.len());
     let last_pipe = path
         .iter()
-        .rposition(|s| !matches!(s, Segment::Resonator { .. }));
+        .rposition(|s| !matches!(s, Segment::Resonator { .. } | Segment::Crossover { .. }));
     for (i, seg) in path.iter().enumerate() {
         starts.push(duct.as_ref().map_or(0, Duct::pipe_count));
         let piece =
@@ -1204,6 +1211,12 @@ fn segments_duct(
                     ));
                     continue;
                 }
+                Segment::Crossover { diameter_m, .. } => {
+                    pending = Node::Tap(crate::waveguide::Tap::new(
+                        0.25 * std::f64::consts::PI * diameter_m * diameter_m,
+                    ));
+                    continue;
+                }
             };
         let node = std::mem::replace(&mut pending, Node::Plain);
         duct = Some(match duct.take() {
@@ -1267,7 +1280,44 @@ pub struct ExhaustNet {
     heat: Option<Heat>,
     /// Flow noise at the exhaust's area expansions ([`ExhaustNet::set_duct_flow`]).
     duct_flow: DuctFlow,
+    /// The H-pipe between the two banks' lines ([`Segment::Crossover`]).
+    crossover: Option<Crossover>,
     pub dt: f64,
+}
+
+/// An H-pipe's balance tube: its near end at the first bank's tee, its far end at the second's,
+/// the tee being the same inner `node` of both banks' tails.
+#[derive(Debug, Clone)]
+struct Crossover {
+    tube: Pipe,
+    node: usize,
+    /// What each bank's tee sent into the tube this step.
+    sent: [f64; 2],
+}
+
+impl Crossover {
+    /// The tube of `def`'s crossover, if it has one and two banks without a merge to join.
+    fn new(def: &ExhaustDef, branches: &[Branch], dt: f64) -> Option<Self> {
+        if branches.len() != 2 || def.merge.is_some() {
+            return None;
+        }
+        let path = def.path();
+        let (index, length_m, diameter_m) =
+            path.iter().enumerate().find_map(|(i, s)| match *s {
+                Segment::Crossover {
+                    length_m,
+                    diameter_m,
+                } => Some((i, length_m, diameter_m)),
+                _ => None,
+            })?;
+        let node = branches[0].tail.segment_node(index)?;
+        let tube = Pipe::new(length_m, diameter_m, C_TAIL, dt, LOSS_PER_M);
+        Some(Self {
+            tube: shaped(tube, def.steepening),
+            node,
+            sent: [0.0; 2],
+        })
+    }
 }
 
 /// The exhaust's duct flow noise: one [`crate::jet_noise::DuctJet`] per [`ExpansionSite`], in
@@ -1787,6 +1837,7 @@ impl ExhaustNet {
             mean_flows: (Vec::new(), Vec::new()),
             scratch: Scratch::default(),
             shared: Shared::new(def, branches.len(), dt, lining_m, memo),
+            crossover: Crossover::new(def, &branches, dt),
             branches,
             heat: def.gas_temperature.then(Heat::default),
             duct_flow: DuctFlow::new(def, cylinders),
@@ -1822,6 +1873,9 @@ impl ExhaustNet {
                     d.pipes_mut().iter_mut().for_each(&mut f);
                 }
             }
+        }
+        if let Some(x) = &mut self.crossover {
+            f(&mut x.tube);
         }
     }
 
@@ -2268,7 +2322,20 @@ impl ExhaustNet {
                     radiated += out;
                     *tail_out = out;
                     let back = if noise { reflected + exit } else { reflected };
+                    // the H-pipe's tee: what reaches it through the tube in, what it sends out
+                    let tee = self.crossover.as_mut().filter(|_| k < 2);
+                    if let Some(x) = &tee {
+                        let arriving = if k == 0 {
+                            x.tube.at_near()
+                        } else {
+                            x.tube.at_far()
+                        };
+                        b.tail.set_tap_in(x.node, arriving);
+                    }
                     b.tail.send(clamp_wave(two[1]), clamp_wave(back));
+                    if let Some(x) = tee {
+                        x.sent[k] = clamp_wave(b.tail.tap_out(x.node));
+                    }
                 }
             }
         }
@@ -2324,6 +2391,9 @@ impl ExhaustNet {
                 *tail_out = share;
                 b.tail.send(*near, clamp_wave(*back));
             }
+        }
+        if let Some(x) = &mut self.crossover {
+            x.tube.send(x.sent[0], x.sent[1]);
         }
         for i in 0..n {
             let a = self.primaries[i].area_m2;
@@ -2891,6 +2961,63 @@ mod tests {
         let (apart, joined) = (heard_by_b(false), heard_by_b(true));
         assert_eq!(apart, 0.0);
         assert!(joined > 1.0, "bank B hears {joined} Pa");
+    }
+
+    /// Two one-cylinder banks, each 0.5 m then 0.5 m of 50 mm pipe to its own tail, with a 0.25 m
+    /// balance tube of the same bore between the two joints when `crossed`.
+    fn h_piped(crossed: bool) -> ExhaustDef {
+        let pipe = |length_m: f64| Segment::Pipe {
+            length_m,
+            diameter_m: 0.05,
+        };
+        let mut after_collector = vec![pipe(0.5)];
+        if crossed {
+            after_collector.push(Segment::Crossover {
+                length_m: 0.25,
+                diameter_m: 0.05,
+            });
+        }
+        after_collector.push(pipe(0.5));
+        ExhaustDef {
+            collectors: vec![vec![1], vec![2]],
+            after_collector,
+            ..ExhaustDef::default()
+        }
+    }
+
+    #[test]
+    fn an_h_pipe_lets_each_bank_hear_the_other() {
+        // A pulse from bank A's valve. Apart, bank B never hears it. With a balance tube
+        // between the two banks' lines (an H-pipe: the stock crossover of GM's LS3 cars), A's
+        // tee sends 2/3 of the pulse into the tube (three equal 50 mm pipes, Kelly–Lochbaum),
+        // and B's tee sends 2/3 of that on each way. So B's valve hears it, and so does the air
+        // at B's tail.
+        let dt = 1.0 / 96_000.0;
+        let run = |crossed: bool| {
+            let mut net = ExhaustNet::new(&h_piped(crossed), 2, dt);
+            let (mut valve, mut tail): (f64, f64) = (0.0, 0.0);
+            for k in 0..(0.03 / dt) as usize {
+                net.step(&[if k < 20 { 0.05 } else { 0.0 }, 0.0]);
+                valve = valve.max(net.arriving(1).abs());
+                tail = tail.max(net.last_tails()[1].abs());
+            }
+            (valve, tail)
+        };
+        assert_eq!(run(false), (0.0, 0.0));
+        let (valve, tail) = run(true);
+        assert!(
+            valve > 1.0 && tail > 0.0,
+            "bank B: valve {valve} Pa, tail {tail}"
+        );
+    }
+
+    #[test]
+    fn a_crossover_round_trips() {
+        let d = h_piped(true);
+        let json: ExhaustDef = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        let yaml: ExhaustDef =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&d).unwrap()).unwrap();
+        assert_eq!((json, yaml), (d.clone(), d));
     }
 
     /// Two banks into a shared duct and a bypass silencer: the closed path a 1.0 m pipe, the open
