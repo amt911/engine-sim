@@ -1147,3 +1147,15 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     (shaft). The preset's 147° / 213° cycle degrees are those timings.
   - So neither the block's level nor the exhaust at source explains the RENESIS's lost fundamental. What
     is left is the path: the RENESIS's road silencers in the model against the RX-8's, and the ear.
+- **The tips' hot plume scatters little at the default ear (2026-12-01, script `scratch-refs/rot/py/plume.py`, no
+  code)**: Ostashev & Wilson eq. 7.184 along the path from one tip to the ear at 3 m, through that tip's own jet.
+  Measured jet data now in `papers/`: half-width 0.094 x and centre-line decay B ≈ 5.8 D/x (Hussein, Capp &
+  George 1994, LDA / flying hot wire); rms temperature and velocity ≈ 0.22 of the local excess (Chevray & Tutu
+  1978, Fig. 4, x/D = 15). Assumed: Gaussian radial profile, turbulent edge at 1.5 half-widths, integral scale
+  half a half-width, 70 mm tip, 950 K gas, 60–100 m/s.
+  - Coherent share of the intensity left at 2 / 4 / 8 kHz: ear at 30° (0.10 m inside the plume) 98 / 91–93 /
+    70–75 %; at 15° (0.20 m) 96–97 / 84–87 / 50–58 %; on the axis (3 m inside) 42–48 / 3–5 / 0 %.
+  - So at the default ear the plume turns under a tenth of the 4 kHz lines into scattered sound and about a
+    quarter at 8 kHz. It does not close the 1.5–4 kHz line-share gap to Lexus's clips (82 against 66 %): that
+    gap belongs to microphones on the axis or far away. Scattering lines into the floor would also raise the
+    wind gates' broadband share. Not implemented.
