@@ -1069,3 +1069,20 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     1.5–4 kHz 75.3 → 73.5 % with `combustion_jitter` on).
   So the line share's gap (render 82 %, Lexus's clips 66 % at 1.5–4 kHz) is what a microphone 20–30 m away or
   near the tips' axis would see, not something the engine at 3 m and 30° should show. Not implemented.
+- **The air's turbulence is on the listener's paths (2026-11-30, `sound.wind_friction_m_s`, default 0.3 m/s)**:
+  `turbulence.rs` gives every path from a tail or an engine source to the ear a random delay whose variance
+  2γx/ω² (frequency-free) leaves the mean field e^{−γx} of Ostashev & Wilson's eq. 7.184 at every frequency and
+  keeps the power (tests: their §7.6.1 jet by hand 0.5623 m⁻¹, the listener's 4 kHz mean field 0.767 at 10 m in
+  strong wind, power ±3 %). Surface layer from eq. 6.52 (σ_v² = 3u*², L_v = 1.8z, no heat flux) and eq. 2.44
+  for the wind; an AR(1) per path with correlation time L_v / wind (Taylor), paths correlated by
+  e^{−d²/ℓ²}, ℓ = 0.8427 L_v (eq. 6.39/6.49), the tails' and the engine's sources through the same eddies
+  (correlating only the tails broke the V-bank side test); 4-point Lagrange fractional delay (linear lost
+  4 % of the power at 4 kHz). Held LFA, 8500 rpm WOT, 4 s (`scratch-refs/lfa2k/tu`, one realization each):
+  - 3 m / 30°, u* 0 against 0.3: every band within 0.1 dB, line share 1.5–4 kHz 56.6 → 56.5 %, 4–8 kHz
+    32.1 → 31.6 %. The gates against gs88 move ≤ 0.2 dB on RENESIS, K20A, LFA; every red is gs88's too.
+  - 25 m, u* 0 against 0.6: line share 4–8 kHz 36.1 → 24.1 %, 1.5–4 kHz 49.6 → 52.6 %, total +0.3 dB (the
+    tails' and banks' interference partly decorrelated: their paths sit 1–1.5 m apart against ℓ ≈ 0.6 m).
+  - Cost: none measured (`--render` 40.7–42.6 s still air, 39.8–40.0 s wind 0.3).
+  The hot plume near the tips (the larger term by the estimates above) is not in: its temperature and velocity
+  fluctuations need measured jet data (asked in PAPERS.md). Tests that compare samples to the bit or measure a
+  source's periodicity run in still air (`wind_friction_m_s: 0.0`).

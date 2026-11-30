@@ -3880,7 +3880,10 @@ impl Engine {
             .with_engine_at(
                 self.def.vehicle.engine_ahead_m,
                 &self.engine_sources_across(),
-            );
+            )
+            // the wind's eddies on the way to the ear (a fixed seed: the engine stays
+            // deterministic)
+            .with_air_turbulence(snd.wind_friction_m_s, snd.heights(), 0x7E1B_A11E);
             // a bay in a car's body screens the engine from an ear behind it; the engine's
             // sources at half the roof's height (ESTIMATE: the bay's middle)
             let v = &self.def.vehicle;
@@ -5533,6 +5536,34 @@ mod tests {
         assert!(cov(&cycle_peaks(flat, 2500.0, 1.0, 1.0)) < 1e-4);
     }
 
+    #[test]
+    fn the_wind_scatters_the_tails_sound_without_taking_its_level() {
+        // the air's turbulence is a random delay on each tail's path (Ostashev & Wilson 2016,
+        // eq. 7.184): the waveform changes, the level does not (strong wind, 10 m away)
+        let render = |u_star: f64| {
+            let mut d = EngineDef::inline4();
+            d.sound.wind_friction_m_s = u_star;
+            d.sound.listener_distance_m = 10.0;
+            let mut e = Engine::new(d, 4000.0, 1);
+            let c = Controls {
+                throttle: 1.0,
+                hold_rpm: Some(4000.0),
+                ..Controls::default()
+            };
+            run(&mut e, 0.6, &c)
+        };
+        let (still, windy) = (render(0.0), render(0.6));
+        let tail = |x: &[f64]| x[x.len() / 2..].iter().map(|v| v * v).sum::<f64>();
+        let differ = still.iter().zip(&windy).filter(|(a, b)| a != b).count();
+        assert!(
+            differ > still.len() / 4,
+            "{differ} of {} samples differ",
+            still.len()
+        );
+        let db = 10.0 * (tail(&windy) / tail(&still)).log10();
+        assert!(db.abs() < 0.3, "{db} dB");
+    }
+
     /// The engine's sound with every source off but the valve seats at `mechanical` and the
     /// block at `block`, over 0.2 s at 3000 rpm, on `def`.
     fn seats_only(mut d: EngineDef, mechanical: f64, block: f64) -> Vec<f64> {
@@ -5547,6 +5578,8 @@ mod tests {
             // the seats and the combustion alone: the piston and journal impacts off
             piston_slap: 0.0,
             main_bearings: 0.0,
+            // still air: the wind's random delays would smear a strike's onset
+            wind_friction_m_s: 0.0,
             ..crate::sound::SoundDef::default()
         };
         let mut e = Engine::new(d, 3000.0, 1);
@@ -8943,8 +8976,10 @@ mod tests {
             combustion_jitter: 0.0,
             intake: 0.0,
             listener_angle_deg: 90.0,
-            // the output rebuilt from the tails through a bare listener: no recording's low cut
+            // the output rebuilt from the tails through a bare listener: no recording's low cut,
+            // still air
             mic_low_cut_hz: 0.0,
+            wind_friction_m_s: 0.0,
             ..crate::sound::SoundDef::default()
         };
         let mut e = Engine::new(d.clone(), 3000.0, 1);
@@ -9632,6 +9667,8 @@ mod tests {
             (s.flow_noise, s.block, s.mechanical, s.combustion_jitter) = (0.0, 0.0, 0.0, 0.0);
             (s.duct_flow, s.silencer_flow) = (0.0, 0.0);
             (s.main_bearings, s.piston_slap) = (0.0, 0.0);
+            // still air: the wind's turbulence would make every cycle differ too
+            s.wind_friction_m_s = 0.0;
             s.valve_jet = jet;
             let rpm = 6000.0;
             let mut e = Engine::new(d, rpm, 1);
@@ -10415,8 +10452,10 @@ mod tests {
             let mut def = def;
             def.exhaust.steepening = false;
             def.exhaust.gas_temperature = false;
-            // the samples compared to the bit: the recording's low cut off
+            // the samples compared to the bit: the recording's low cut off, and still air (the
+            // wind's delays run on the listener's clock, so late samples meet other eddies)
             def.sound.mic_low_cut_hz = 0.0;
+            def.sound.wind_friction_m_s = 0.0;
             let mut a = Engine::new(def.clone(), 3000.0, 1);
             let mut b = Engine::new(def.clone(), 3000.0, 1);
             let n = (0.15 / DT) as usize + 7;

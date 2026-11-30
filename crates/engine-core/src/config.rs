@@ -292,6 +292,10 @@ pub fn validate(def: &EngineDef) -> Result<(), ConfigError> {
         "listener: distance 0.1–1000 m, angle ±180°",
     );
     check(within(snd.leveling, 0.0, 1.0), "leveling must be 0–1");
+    check(
+        within(snd.wind_friction_m_s, 0.0, 2.0),
+        "wind friction velocity must be 0–2 m/s",
+    );
     let l = &def.layout;
     check(
         within(l.bank_angle_deg, 0.0, 180.0),

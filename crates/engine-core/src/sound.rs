@@ -118,6 +118,12 @@ pub struct SoundDef {
     /// arrive with different delays.
     pub listener_distance_m: f64,
     pub listener_angle_deg: f64,
+    /// The air between the tails and the ear: the friction velocity u* of a shear-generated
+    /// surface layer, m/s (Ostashev & Wilson, *Acoustics in Moving Inhomogeneous Media*, 2016,
+    /// eq. 6.52; their light, moderate and strong wind are 0.1, 0.3 and 0.6). Its eddies scatter
+    /// the tails' sound out of its mean field (eq. 7.184) without taking its power
+    /// ([`crate::listener::Listener::with_air_turbulence`]). 0 = still air.
+    pub wind_friction_m_s: f64,
     /// The street: a rigid ground (asphalt) under the car and the listener returns each tail's
     /// sound from its image below the ground (ISO 9613-2) — the low end adds, the highs comb.
     /// Off by default: the image is coherent only for a still source and a still ear, and combs
@@ -195,6 +201,7 @@ impl Default for SoundDef {
             leveling: 0.0,
             listener_distance_m: 3.0,
             listener_angle_deg: 30.0,
+            wind_friction_m_s: 0.3,
             ground: false,
             // a road car's tail pipe, and the ear by it as the recordings are made
             tail_height_m: 0.3,
@@ -397,6 +404,21 @@ mod tests {
         assert_eq!(old.silencer_flow, 1.0);
         let s = SoundDef {
             silencer_flow: 0.5,
+            ..SoundDef::default()
+        };
+        let json: SoundDef = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        let yaml: SoundDef =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&s).unwrap()).unwrap();
+        assert_eq!((json, yaml), (s.clone(), s));
+    }
+
+    #[test]
+    fn the_air_s_turbulence_round_trips_and_old_files_get_a_moderate_wind() {
+        // Ostashev & Wilson's moderate wind (u* = 0.3 m/s) unless a file says otherwise
+        let old: SoundDef = serde_yaml_ng::from_str("reverb: 0.2\n").unwrap();
+        assert_eq!(old.wind_friction_m_s, 0.3);
+        let s = SoundDef {
+            wind_friction_m_s: 0.6,
             ..SoundDef::default()
         };
         let json: SoundDef = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();

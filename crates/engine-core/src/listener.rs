@@ -126,6 +126,31 @@ pub struct Listener {
     /// throttle's mouth), each heard from where it sits. One at the tails' mean distance until
     /// [`Listener::with_engine_at`] places them.
     engine: Vec<EngineSource>,
+    /// Where each tail sits across the car, m.
+    across: Vec<f64>,
+    /// The tails' and the engine's paths through turbulent air (none: still air), and what
+    /// built them (friction velocity, heights, seed) to rebuild them when the engine moves.
+    turbulence: Option<AirPaths>,
+    air: Option<(f64, (f64, f64), u64)>,
+}
+
+/// The paths through the same eddies, the tails' first and then the engine's sources': their
+/// correlated random delays and a fractional delay line per path ([`crate::turbulence`]).
+#[derive(Debug, Clone)]
+struct AirPaths {
+    eddies: crate::turbulence::EddyDelays,
+    lines: Vec<crate::turbulence::DelayLine>,
+    tau: Vec<f64>,
+}
+
+impl AirPaths {
+    /// `x` through path `i` with this step's delay (a path not built passes it unchanged).
+    fn carry(&mut self, i: usize, x: f64) -> f64 {
+        match (self.lines.get_mut(i), self.tau.get(i)) {
+            (Some(line), Some(&tau)) => line.process(x, tau),
+            _ => x,
+        }
+    }
 }
 
 /// One place on the engine that radiates (a bank, a common mouth): its distance to the
@@ -357,7 +382,62 @@ impl Listener {
             mouth_k: 1.0,
             engine: vec![EngineSource::at(mean_distance, 0)],
             ear: (lx, ly, rise, r_min),
+            across: xs,
+            turbulence: None,
+            air: None,
         }
+    }
+
+    /// The air between the tails and the ear is turbulent ([`crate::turbulence`]): each tail's
+    /// path takes a random delay whose spread scatters its mean field as Ostashev & Wilson's
+    /// eq. 7.184 does, under friction velocity `u_star` (m/s) with the tails and the ear at
+    /// `heights` (m above the ground). `seed` starts the paths' generators.
+    pub fn with_air_turbulence(mut self, u_star: f64, heights: (f64, f64), seed: u64) -> Self {
+        self.air = (u_star > 0.0).then_some((u_star, heights, seed));
+        self.build_air();
+        self
+    }
+
+    /// [`Listener::with_air_turbulence`]'s paths for where the tails and the engine's sources
+    /// now are: each path's delay spread from its length, two paths correlated by how far apart
+    /// their sources sit (the ear is shared).
+    fn build_air(&mut self) {
+        use crate::turbulence::{DelayLine, EddyDelays, Turbulence, wind_m_s};
+        let Some((u_star, heights, seed)) = self.air else {
+            self.turbulence = None;
+            return;
+        };
+        // the paths run at the tails' and the ear's mean height (no lower than 10 cm)
+        let z = (0.5 * (heights.0 + heights.1)).max(0.1);
+        let air = Turbulence::surface_layer(u_star, z);
+        // an eddy crosses the paths in L_v over the wind's speed (Taylor's frozen turbulence)
+        let correlation = air.l_v_m / wind_m_s(u_star, z).max(0.1);
+        // sources as points (across, ahead): the tails at the rear, the engine's where placed
+        let places: Vec<(f64, f64)> = self
+            .across
+            .iter()
+            .map(|&x| (x, 0.0))
+            .chain(self.engine.iter().map(|e| e.at))
+            .collect();
+        let lengths: Vec<f64> = self
+            .distance
+            .iter()
+            .copied()
+            .chain(self.engine.iter().map(|e| e.distance))
+            .collect();
+        let variances: Vec<f64> = lengths
+            .iter()
+            .map(|&r| air.delay_variance_s2(r, C_AMBIENT))
+            .collect();
+        let eddies = EddyDelays::new(&variances, &places, air.l_v_m, correlation, self.dt, seed);
+        // τ stays within ±6σ (a Gaussian leaves it once in 5·10⁸ draws; clamped there)
+        let reach = 6.0 * eddies.max_sd();
+        let n = lengths.len();
+        self.turbulence = Some(AirPaths {
+            eddies,
+            lines: vec![DelayLine::new(reach); n],
+            tau: vec![0.0; n],
+        });
     }
 
     /// The engine (intake mouth, block) as one source `ahead_m` forward of the tails along the
@@ -376,6 +456,7 @@ impl Listener {
     pub fn with_engine_at(mut self, ahead_m: f64, across_m: &[f64]) -> Self {
         if ahead_m == 0.0 && across_m.iter().all(|&x| x == 0.0) {
             self.engine = vec![self.engine[0].clone(); across_m.len().max(1)];
+            self.build_air();
             return self;
         }
         let (lx, ly, rise, r_min) = self.ear;
@@ -390,6 +471,7 @@ impl Listener {
                 }
             })
             .collect();
+        self.build_air();
         self
     }
 
@@ -456,11 +538,17 @@ impl Listener {
 
     /// Source `k`'s pressure, as computed at its distance, delayed by its path.
     pub fn from_engine_at(&mut self, k: usize, p: f64) -> f64 {
+        let tails = self.distance.len();
         let s = &mut self.engine[k];
         let n = s.line.len();
         s.line[s.pos] = p;
         s.pos = (s.pos + 1) % n;
         let heard = s.line[s.pos];
+        // its path through the eddies, as the tails' ([`Listener::with_air_turbulence`])
+        let heard = match &mut self.turbulence {
+            Some(air) => air.carry(tails + k, heard),
+            None => heard,
+        };
         match &mut s.barrier {
             Some(b) => b.process(heard),
             None => heard,
@@ -537,8 +625,17 @@ impl Listener {
     pub fn process(&mut self, tails: &[f64]) -> f64 {
         let len = self.lines[0].len();
         let mut y = 0.0;
+        if let Some(air) = &mut self.turbulence {
+            air.eddies.next(&mut air.tau);
+        }
         for (k, line) in self.lines.iter_mut().enumerate() {
-            line[self.pos] = tails.get(k).copied().unwrap_or(0.0);
+            let x = tails.get(k).copied().unwrap_or(0.0);
+            // its path through turbulent air (its images share it: ESTIMATE, they leave the
+            // same tail into the same air)
+            line[self.pos] = match &mut self.turbulence {
+                Some(air) => air.carry(k, x),
+                None => x,
+            };
             let heard = line[(self.pos + len - self.delay[k]) % len];
             y += self.gain[k] * (heard - self.last[k]);
             self.last[k] = heard;
@@ -926,5 +1023,45 @@ mod tests {
         };
         let ratio = amp(16_000.0) / amp(1_000.0);
         assert!((ratio / 4.32 - 1.0).abs() < 0.03, "ratio {ratio}");
+    }
+
+    #[test]
+    fn the_air_s_turbulence_keeps_a_tail_s_power_and_scatters_its_mean_field() {
+        // Strong wind (u* = 0.6 m/s), tails at 0.3 m and the ear at 0.5 m, 10 m straight
+        // behind: the path is √(10² + 0.2²) = 10.002 m at the mean height z = 0.4 m, where
+        // (Ostashev & Wilson 2016, eq. 6.52) σ_v² = 3 × 0.6² = 1.08 m²/s², L_v = 1.8 × 0.4 = 0.72 m.
+        // At 4 kHz, k = 2π·4000/343 = 73.274 rad/m, k² = 5369.1; eq. 7.184:
+        // γ = 0.186 709 × 5369.1 × 4 × 1.08 × 0.72/343² = 0.186 709 × 5369.1 × 2.6438e-5
+        // = 0.026 503 m⁻¹, so e^{−γr} = e^{−0.265 08} = 0.767 of the mean field is left and the
+        // power stays.
+        let dt = 1.0 / 48_000.0;
+        let w = 2.0 * std::f64::consts::PI * 4000.0;
+        let run = |turbulent: bool| {
+            let l = Listener::with_heights(1, 0.0, 10.0, 0.0, A, dt, (0.3, 0.5), false, None);
+            let mut l = if turbulent {
+                l.with_air_turbulence(0.6, (0.3, 0.5), 11)
+            } else {
+                l
+            };
+            let n = (100.0 / dt) as usize;
+            let (mut z, mut p) = ((0.0, 0.0), 0.0);
+            for i in 0..n {
+                let t = i as f64 * dt;
+                let y = l.process(&[(w * t).sin()]);
+                if t > 1.0 {
+                    z = (z.0 + y * (w * t).cos(), z.1 + y * (w * t).sin());
+                    p += y * y;
+                }
+            }
+            (z.0.hypot(z.1), p)
+        };
+        let ((still_z, still_p), (turb_z, turb_p)) = (run(false), run(true));
+        let left = turb_z / still_z;
+        assert!((left - 0.767).abs() < 0.06, "mean field left {left}");
+        assert!(
+            (turb_p / still_p - 1.0).abs() < 0.03,
+            "power {}",
+            turb_p / still_p
+        );
     }
 }
