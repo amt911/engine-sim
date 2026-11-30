@@ -1043,3 +1043,13 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     main's spread over all half orders, the branch's sits on the firing multiples.
   - So the ear's loss on the LFA is two errors main had (an intake the car does not have, oversized
     shocks), and the clips' 2–8 kHz is still 6–13 dB over both at 8–9 krpm from a source not found.
+- **The LFA's treble "gap" depends on which recording (2026-11-30, `scratch-refs/lfa2k/refs`)**: 12 local LFA
+  recordings (`papers/recordings`, `real_engine_sounds/videos`) through the same tracker, 4–8 kHz re the window
+  total at 7–8 krpm: dyno rooms (`WS5vCsgCFB0`, `WJ_K9UCj1Ko`) −6.8 / −11.5; `yY0Fx8Thyx4` −19.8; Lexus's own
+  "Acceleration" (`WWa441avBHs`) and "Full Flight" (`cmP42s56PKc`), the cleanest (lowmid −11…−13, the picture
+  is the instrument cluster, so the microphones' places are unknown) −27.3 / −26.5; "Downshift" (`veP_A5bQT4c`)
+  −40.7; Yamaha's (`BWrmXO4GjSY`, lowmid −2.4: cabin) −39.1. The branch's `--render sweep` reads −23.0, inside
+  that spread and within 3 dB of Lexus's two clips (2–4 kHz −14.8 against −20.6 / −21.0; wind −18.0 against
+  −23.5 / −23.1; line share 1.5–4 kHz 82 % against 66 / 67 %). "Right from the exhaust" (`pm7E5F7K_ms`, 3–5
+  krpm only) is 13 dB brighter than the render at 3 m and 30° (2–4 kHz −7.1 / −6.5 against −20.7 / −15.9).
+  No clip's microphone stands where the model's ear does, so the 6–13 dB "gap" of 2026-11-28 is not shown.
