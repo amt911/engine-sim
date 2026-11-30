@@ -1127,3 +1127,23 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     exhaust alone −15 … −31, block-led total +9 … +11.
   - Open: the block's structure response is the piston engines' (Priede/Lalor). No rotary housing data in
     `papers/`.
+- **Rotary noise against Mazda's measurements (Kita et al., SAE 890325, 1989, Figs. 17, 19, 20; 2026-11-30,
+  scratch tests `scratch_rot.rs`/`scratch_exh.rs`, not committed, dumps in `scratch-refs/rot/blk`, `rot/exh`)**:
+  - Fig. 17, body noise at 1.5 m, WOT, 2000/3000/4000/5000 rpm: 2-rotor 13B ≈ 78/84/89.5/94 dB, a 3.0 L six
+    ≈ 81/88/95/95.5. A rotary's body is 1.5–5.5 dB quieter than the six, not louder.
+  - The model's block at 1.5 m (combustion through the structure, no engine bay in the sum, dB(A)):
+    RENESIS 66.1/74.4/81.7/84.8, K20A 67.2/74.9/80.0/84.9 (its Lalor mechanism adds 64–76). So the
+    rotary's equivalent 136 mm bore (+6.7 dB) does not make its block louder than a piston engine's.
+    The absolute levels sit 9–12 dB under Kita's because his were measured on a bare engine and include
+    the mechanism; the RENESIS has no mechanism source in the model.
+  - Fig. 19, exhaust noise "at source", WOT: 2-rotor minus I4 2.0 L = +10 / +9.5 / +11 / +12 dB at
+    2000–5000 rpm, which Kita puts down to the peripheral port opening in tens of degrees (Fig. 20: 0 → 5 cm²
+    in ≈ 25–30° of shaft).
+  - Model, same open 1.3 m Ø55 pipe for both, 1 m, block and intake off, 13B bridge-port minus inline-4 (lin):
+    main +15.6 / +14.2 / +15.3 / +12.8; #160 +10.6 / +8.9 / +17.1 / +13.5. Both are within a few dB of
+    Kita. The model's swept port (flank at R, 0.61 mm per shaft degree) uncovers 25 % of a Ø51 mm port in
+    ≈ 25° of shaft, matching Fig. 20.
+  - Ohkubo et al., SAE 2004-01-1790, Table 1: the RENESIS's exhaust opens 50° BBDC and closes 3° BTDC
+    (shaft). The preset's 147° / 213° cycle degrees are those timings.
+  - So neither the block's level nor the exhaust at source explains the RENESIS's lost fundamental. What
+    is left is the path: the RENESIS's road silencers in the model against the RX-8's, and the ear.
