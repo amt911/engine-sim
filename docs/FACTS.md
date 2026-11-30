@@ -871,3 +871,30 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   still holds 2–4 / 4–8 kHz at −27 / −37 dB re its 150–500 Hz: the source, not the silencers, lacks the treble.
   Finer FV cells (1 cm → 2.5 mm) add 9 dB at 8–16 kHz at the port but nothing at the tail. Each correction is
   physics; what they exposed is a missing real source of 2–8 kHz, not found yet.
+- **The V8 presets' banks never met, so each bank's own orders drowned the firing order; an H-pipe helps the
+  cross-plane up to 4500 rpm (2026-11-30, `feat/v8-hpipe`; renders `scratch-refs/rot/v8`, refs `yt/ls3`,
+  `yt/f458`)**:
+  - Stock recordings, orders re order 4 (the firing order), `rot/py/ordp.py 4 4`:
+    - LS3 (2010–11 Camaro SS, C6, stock exhaust, 4 clips): orders 1 / 2 / 3 at −1 … −9, −3 … −10 and
+      −5 … −13 dB. Line share 1.5–4 kHz: 65–68 %.
+    - Ferrari 458 (F136, 5 clips): order 2 at −5 … −17 dB, order 6 at −10 … −19.
+  - Model on main (6204fb3; both banks to their own tips, no crossing), held full load, default ear (3 m,
+    30°): cross-plane orders 1 / 2 up to +14 / +15 dB over order 4 at 3500–5500 rpm; flat-plane order 2 −5 …
+    +14. Line share 1.5–4 kHz: 15–30 %.
+  - Stock LS3 cars have a factory H-pipe behind the catalysts (the aftermarket X-pipes for them replace it:
+    BBK, JEGS 30428, SLP listings). `Segment::Crossover` (a tee on each bank's line, one balance tube between
+    them, waveguide only) on the cross-plane, ESTIMATE 0.3 m × 65 mm, 0.2 m behind the bricks:
+    | rpm | o1 main / H | o2 main / H | o4 dB main / H |
+    |---|---|---|---|
+    | 2500 | −15.1 / −23.0 | −2.4 / −14.0 | 53.7 / 56.2 |
+    | 3500 | +11.6 / −15.9 | +14.9 / +1.2 | 34.8 / 43.2 |
+    | 4500 | +3.3 / −3.1 | +6.0 / −3.0 | 46.4 / 48.5 |
+    | 5500 | +14.2 / +14.7 | +10.8 / +5.1 | 39.7 / 40.3 |
+    | 6200 | +10.4 / +14.2 | +2.6 / +5.5 | 43.5 / 45.2 |
+  - At 5500–6200 rpm the exhaust alone (block, intake, mechanical off) still has order 1 at +9 … +15 dB,
+    even with both tips equidistant from the ear. That is not the banks' separate orders but a
+    cylinder-to-cylinder difference in the summed flow. The stock LS3 has cast log manifolds; the preset has
+    0.75 m 4-into-1 primaries. Open.
+  - The default ear's two tips (1.1 m apart, 30°) cancel order 4 at 5500 rpm by 17 dB (29.6 dB at 30° against
+    46.7 equidistant, exhaust alone): a free-field comb at one fixed point.
+  - The 458's stock layout (do the banks meet in its rear silencer?) was not found; its preset is unchanged.

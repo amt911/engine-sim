@@ -867,6 +867,30 @@ pub enum Node {
     SeriesNet(SeriesNet),
     /// A frequency-dependent admittance off the duct.
     ShuntNet(ShuntNet),
+    /// A third pipe's end at the node: an H-pipe's tee ([`Tap`]).
+    Tap(Tap),
+}
+
+/// A tee at a duct's node: a third pipe (an H-pipe's balance tube) joins the duct's two at one
+/// pressure junction. The duct does not own that pipe: what arrives through it is handed in
+/// before each [`Duct::send`] ([`Duct::set_tap_in`]) and what the junction sends into it is read
+/// after ([`Duct::tap_out`]).
+#[derive(Debug, Clone)]
+pub struct Tap {
+    area: f64,
+    incoming: f64,
+    outgoing: f64,
+}
+
+impl Tap {
+    /// A tee whose third pipe has `area_m2`.
+    pub fn new(area_m2: f64) -> Self {
+        Self {
+            area: area_m2,
+            incoming: 0.0,
+            outgoing: 0.0,
+        }
+    }
 }
 
 impl Shunt {
@@ -1034,6 +1058,21 @@ impl Duct {
         self.injected[node][1] += onward;
     }
 
+    /// Hand the wave arriving through inner `node`'s tap this step (a node without one ignores it).
+    pub fn set_tap_in(&mut self, node: usize, p: f64) {
+        if let Some(Node::Tap(t)) = self.nodes.get_mut(node) {
+            t.incoming = p;
+        }
+    }
+
+    /// The wave inner `node`'s tap sent into its pipe at the last [`Duct::send`]; 0 without one.
+    pub fn tap_out(&self, node: usize) -> f64 {
+        match self.nodes.get(node) {
+            Some(Node::Tap(t)) => t.outgoing,
+            _ => 0.0,
+        }
+    }
+
     /// Area of the near (first) and far (last) pipe, m².
     pub fn end_areas(&self) -> (f64, f64) {
         (
@@ -1077,6 +1116,18 @@ impl Duct {
                     Some(Node::Shunt(s)) => s.node(&areas, &incoming, &mut out),
                     Some(Node::SeriesNet(n)) => n.node(&areas, &incoming, &mut out),
                     Some(Node::ShuntNet(n)) => n.node(&areas, &incoming, &mut out),
+                    Some(Node::Tap(t)) => {
+                        // the three pipes at one pressure junction (the tee's mean-flow loss
+                        // is left out: the balance tube carries no mean flow)
+                        let mut three = [0.0; 3];
+                        junction(
+                            &[areas[0], areas[1], t.area],
+                            &[incoming[0], incoming[1], t.incoming],
+                            &mut three,
+                        );
+                        t.outgoing = three[2];
+                        out = [three[0], three[1]];
+                    }
                     Some(Node::Series(r, rho_c)) => {
                         // Q = 2(p₁ − p₂)/(z₁ + z₂ + R), z = ρc/A: each side loses z·Q
                         let (z1, z2) = (*rho_c / areas[0], *rho_c / areas[1]);
@@ -1369,6 +1420,49 @@ mod tests {
         );
         assert!((duct.far_flow() - 3e-4).abs() < 3e-6, "{}", duct.far_flow());
         assert_eq!(duct.node_flow(7), 0.0);
+    }
+
+    #[test]
+    fn a_tapped_node_splits_a_wave_three_ways() {
+        // An H-pipe's tee: the duct's two pipes and the tap's, all 50 mm, at one pressure
+        // junction. That is the T-junction of three equal ducts in
+        // `a_junction_splits_a_small_wave_by_the_area_rule`: T = 2/3 into each other pipe. A
+        // steady 100 Pa wave in at the near end, the far end and the tap anechoic: 66.67 Pa goes
+        // on down the duct and 66.67 Pa out through the tap. A node without a tap sends none.
+        let dt = 1.0 / 48_000.0;
+        let d = 0.05;
+        let a = 0.25 * std::f64::consts::PI * d * d;
+        let pipe = || Pipe::new(0.1, d, 500.0, dt, 0.0);
+        let mut duct = Duct::with_nodes(vec![pipe(), pipe()], vec![Node::Tap(Tap::new(a))]);
+        let mut plain = Duct::new(vec![pipe(), pipe()]);
+        for _ in 0..2000 {
+            duct.set_tap_in(0, 0.0);
+            duct.send(100.0, 0.0);
+            plain.send(100.0, 0.0);
+        }
+        assert_relative_eq!(duct.tap_out(0), 200.0 / 3.0, max_relative = 1e-9);
+        assert_relative_eq!(duct.at_far(), 200.0 / 3.0, max_relative = 1e-9);
+        assert_eq!(plain.tap_out(0), 0.0);
+        assert_eq!(duct.tap_out(5), 0.0);
+    }
+
+    #[test]
+    fn a_tap_passes_what_arrives_through_it_on_both_ways() {
+        // The same tee fed only from the tap: a steady 90 Pa arriving through it splits 2/3 into
+        // each of the duct's pipes, 60 Pa out at the far end, and −1/3 (−30 Pa) goes back
+        // through the tap.
+        let dt = 1.0 / 48_000.0;
+        let d = 0.05;
+        let a = 0.25 * std::f64::consts::PI * d * d;
+        let pipe = || Pipe::new(0.1, d, 500.0, dt, 0.0);
+        let mut duct = Duct::with_nodes(vec![pipe(), pipe()], vec![Node::Tap(Tap::new(a))]);
+        for _ in 0..2000 {
+            duct.set_tap_in(0, 90.0);
+            duct.send(0.0, 0.0);
+        }
+        assert_relative_eq!(duct.at_far(), 60.0, max_relative = 1e-9);
+        assert_relative_eq!(duct.at_near(), 60.0, max_relative = 1e-9);
+        assert_relative_eq!(duct.tap_out(0), -30.0, max_relative = 1e-9);
     }
 
     use super::*;

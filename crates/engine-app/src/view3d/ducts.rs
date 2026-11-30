@@ -80,6 +80,19 @@ fn chain(segments: &[Segment], start: Vec3, out: &mut Vec<Instance>) -> (Vec3, f
             Segment::Measured {
                 length_m, bore_m, ..
             } => (Part::Pipe, PIPE, length_m, bore_m),
+            Segment::Crossover {
+                length_m,
+                diameter_m,
+            } => {
+                // the balance tube sideways off the line, towards the other bank's
+                let end = at + Vec3::new(0.0, 0.0, length_m.max(0.0) as f32);
+                out.push(Instance {
+                    part: Part::Pipe,
+                    model: rod_between(at, end, 0.5 * diameter_m as f32),
+                    color: PIPE,
+                });
+                continue;
+            }
             Segment::Resonator {
                 neck_diameter_m,
                 neck_length_m,

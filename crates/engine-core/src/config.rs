@@ -242,6 +242,30 @@ pub fn validate(def: &EngineDef) -> Result<(), ConfigError> {
         within(x.tail_spacing_m, 0.0, 5.0),
         "tail spacing must be 0–5 m",
     );
+    let path = x.path();
+    let crossings: Vec<(usize, f64, f64)> = path
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| match *s {
+            crate::exhaust::Segment::Crossover {
+                length_m,
+                diameter_m,
+            } => Some((i, length_m, diameter_m)),
+            _ => None,
+        })
+        .collect();
+    if !crossings.is_empty() {
+        check(
+            crossings.len() == 1
+                && x.collectors.len() == 2
+                && x.merge.is_none()
+                && crossings.iter().all(|&(i, len, d)| {
+                    i > 0 && i + 1 < path.len() && within(len, 0.01, 5.0) && within(d, 0.005, 0.3)
+                }),
+            "an H-pipe crossover joins exactly two banks (no merge), once, between two of their \
+             segments: tube 0.01–5 m, Ø 5–300 mm",
+        );
+    }
     let snd = &def.sound;
     check(
         within(snd.listener_distance_m, 0.1, 1000.0)
@@ -587,6 +611,75 @@ mod tests {
         assert!(validate(&d).is_ok(), "empty = one collector for all");
         d.exhaust.collectors = vec![(1..=10).collect(), vec![]];
         assert!(validate(&d).is_err(), "an empty group is a mistake");
+    }
+
+    #[test]
+    fn a_crossover_joins_two_banks_between_their_segments() {
+        use crate::exhaust::Segment;
+        let pipe = Segment::Pipe {
+            length_m: 0.5,
+            diameter_m: 0.065,
+        };
+        let cross = Segment::Crossover {
+            length_m: 0.25,
+            diameter_m: 0.065,
+        };
+        let mut d = EngineDef::crossplane_v8();
+        d.exhaust.merge = None;
+        d.exhaust.collectors = vec![vec![1, 3, 5, 7], vec![2, 4, 6, 8]];
+        d.exhaust.after_collector = vec![pipe.clone(), cross.clone(), pipe.clone()];
+        assert!(validate(&d).is_ok(), "{:?}", validate(&d));
+        let invalid = |f: &dyn Fn(&mut EngineDef), why: &str| {
+            let mut e = d.clone();
+            f(&mut e);
+            assert!(validate(&e).is_err(), "{why}");
+        };
+        invalid(
+            &|e| e.exhaust.collectors = vec![(1..=8).collect()],
+            "one bank: nothing to cross to",
+        );
+        invalid(
+            &|e| e.exhaust.collectors = vec![vec![1, 2], vec![3, 4], vec![5, 6], vec![7, 8]],
+            "four banks: which two?",
+        );
+        invalid(
+            &|e| {
+                e.exhaust.merge = Some(crate::exhaust::Merge {
+                    segments: vec![pipe.clone()],
+                    outlet_diameter_m: 0.065,
+                    bypass: None,
+                })
+            },
+            "merged banks already share their gas",
+        );
+        invalid(
+            &|e| e.exhaust.after_collector = vec![cross.clone(), pipe.clone()],
+            "first: no pipe before it",
+        );
+        invalid(
+            &|e| e.exhaust.after_collector = vec![pipe.clone(), cross.clone()],
+            "last: no pipe after it",
+        );
+        invalid(
+            &|e| {
+                e.exhaust.after_collector =
+                    vec![pipe.clone(), cross.clone(), pipe.clone(), cross.clone(), pipe.clone()]
+            },
+            "two crossovers",
+        );
+        invalid(
+            &|e| {
+                e.exhaust.after_collector = vec![
+                    pipe.clone(),
+                    Segment::Crossover {
+                        length_m: 0.0,
+                        diameter_m: 0.065,
+                    },
+                    pipe.clone(),
+                ]
+            },
+            "no length",
+        );
     }
 
     #[test]

@@ -62,6 +62,7 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                             Segment::Catalyst { .. } => "Catalyst",
                             Segment::Resonator { .. } => "Resonator",
                             Segment::Measured { .. } => "Measured silencer",
+                            Segment::Crossover { .. } => "H-pipe crossover",
                         };
                         ui.strong(format!("{tag} {name}"));
                         if ui
@@ -148,6 +149,13 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                                 "{tag} published loss: {} points (from the engine file)",
                                 transmission_loss_db.len()
                             ));
+                        }
+                        Segment::Crossover {
+                            length_m,
+                            diameter_m,
+                        } => {
+                            mm(ui, length_m, 50.0..=1000.0, "tube length");
+                            mm(ui, diameter_m, 15.0..=150.0, "tube Ø");
                         }
                     }
                 });
