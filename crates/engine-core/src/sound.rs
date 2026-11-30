@@ -171,7 +171,12 @@ impl Default for SoundDef {
             room: None,
             leveling: 0.0,
             listener_distance_m: 3.0,
-            listener_angle_deg: 30.0,
+            // 15° off the axis, where the camera stands behind the car in the stock recordings
+            // the presets are judged by: two tails' bank orders cancel there about as much as in
+            // them (flat-plane V8 against five Ferrari 458 clips, FACTS 2026-11-30). At 30° (the
+            // old default, chosen without a measurement) the tails' path difference undid the
+            // cancellation and combed the cross-plane's firing order 18–22 dB down.
+            listener_angle_deg: 15.0,
             ground: false,
             // a road car's tail pipe and a standing adult's ear
             tail_height_m: 0.3,
@@ -250,10 +255,13 @@ mod tests {
 
     #[test]
     fn listener_round_trips_and_defaults_for_old_files() {
+        // 15° off the tails' axis: the flat-plane V8's bank order (order 2) at 4500–8500 rpm
+        // WOT reads −10 … +2 dB re its firing order there, against −5 … −17 in five stock
+        // Ferrari 458 recordings; 30° gave −2 … +14 and the axis −21 … −29 (FACTS 2026-11-30)
         let old: SoundDef = serde_yaml_ng::from_str("reverb: 0.2\n").unwrap();
         assert_eq!(
             (old.listener_distance_m, old.listener_angle_deg),
-            (3.0, 30.0)
+            (3.0, 15.0)
         );
         let s = SoundDef {
             listener_distance_m: 7.5,

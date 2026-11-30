@@ -1182,7 +1182,7 @@ mod tests {
         nudge(&mut h, "Listener distance (m)");
         assert!(h.state().def.sound.listener_distance_m > 3.0);
         nudge(&mut h, "Listener angle (°)");
-        assert!(h.state().def.sound.listener_angle_deg > 30.0);
+        assert!(h.state().def.sound.listener_angle_deg > 15.0);
         // the Exhaust section is open by default
         nudge(&mut h, "Tail spacing (m)");
         assert!(h.state().def.exhaust.tail_spacing_m > 1.1);

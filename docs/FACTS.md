@@ -898,3 +898,28 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   - The default ear's two tips (1.1 m apart, 30°) cancel order 4 at 5500 rpm by 17 dB (29.6 dB at 30° against
     46.7 equidistant, exhaust alone): a free-field comb at one fixed point.
   - The 458's stock layout (do the banks meet in its rear silencer?) was not found; its preset is unchanged.
+- **The default ear moves from 30° to 15° off the tails' axis (2026-11-30, `fix/ear-15deg`; renders
+  `scratch-refs/rot/ang`, `rot/flat`, script `rot/py/ordk.py`, line levels at the held speed)**:
+  - The flat-plane V8, exhaust alone (block, intake and mechanism off), order 2 re order 4 at 4500 / 6000 /
+    7500 / 8500 rpm WOT: ear on the axis −27.7 / −8.6 / −19.0 / −26.2; at 30° +0.8 / +8.8 / +3.6 / +1.1.
+    Each bank fires every 180°, the other bank 90° later, so their order 2 is in antiphase and cancels where
+    both tips are equidistant. Off the axis the 0.25 m between the tips undoes it.
+  - Whole sound, order 2: axis −26.0 / −21.9 / −21.1 / −28.9; 15° −4.7 / +1.9 / −8.2 / −10.4; 30° +0.8 /
+    +13.9 / −1.0 / −2.1. Five stock Ferrari 458 clips: −5 … −17. The 458 keeps its banks apart to the tips
+    (separate REAR RH / REAR LH silencers in its OE parts list; X-pipes only in aftermarket systems).
+  - Cross-plane (H-pipe, whole sound), order 4 re total at 2500 / 3500 / 4500 / 5500 / 6200: axis −2.1 /
+    −7.0 / −1.8 / −9.5 / −11.8; 15° −2.6 / −11.1 / −3.6 / −12.8 / −14.9; 30° −4.4 / −17.8 / −11.3 / −21.9 /
+    −20.0 (the two tips' comb). Its order 1 at 5500–6200 (+5 … +14) is in the source at every angle.
+  - 30° was set when the V8s were added (d1b0506, "off the axis the burble survives"), not from a
+    measurement. The LFA's crescendo slope at 15° was +4.37 against +2.27 at 30° (FACTS 2026-11-27).
+  - **15° fails the realism gates (2026-12-01, `gates-ear15.txt` against m6204 and hp; not merged, main
+    stays at 30°).** Regress ratchet (1 dB step): LFA wind −23.5 → −21.4; Subaru wind −20.8 → −19.7 and
+    lowmid −12.2 → −11.1; flat-plane lowmid −7.9 → −6.7; cross-plane wind −22.6 → −20.0 against the
+    H-pipe build, over the pool's −21.1 bound. LFA ear gate hnr adds bin 2 (11.1 > 9.5 + 1).
+  - Why: the noise did not grow, the engine shrank. Octave bands of `drive.wav` move by < 1 dB above
+    250 Hz; the cross-plane's total falls 3 dB at 3300 rpm WOT (62.2 at 30°, 58.9 at 15°, 56.0 on the
+    axis). Its banks fire the same pattern one revolution apart, so their half orders are in antiphase:
+    order 2.5 is 59.9 / 54.6 / 23.7 dB and order 1.5 53.9 / 48.4 / 24.0 at 30° / 15° / axis, while the
+    integer orders hardly move (order 4: 41.8 / 42.7 / 42.8). The burble is the loudest line; nearer the
+    axis it cancels between the tips (1.1 m apart), and the broadband share, measured re the total, rises.
+    Script `rot/py/halford.py`, renders `realism-agent/renders/v8-crossplane-ear15/{ear0_,,ear30_}held_3300_1.0_4.wav`.
