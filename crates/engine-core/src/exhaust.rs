@@ -2323,7 +2323,8 @@ impl ExhaustNet {
                     *tail_out = out;
                     let back = if noise { reflected + exit } else { reflected };
                     // the H-pipe's tee: what reaches it through the tube in, what it sends out
-                    let tee = self.crossover.as_mut().filter(|_| k < 2);
+                    // a crossover only joins two banks ([`Crossover::new`]): k is 0 or 1
+                    let tee = self.crossover.as_mut();
                     if let Some(x) = &tee {
                         let arriving = if k == 0 {
                             x.tube.at_near()
@@ -3008,6 +3009,62 @@ mod tests {
         assert!(
             valve > 1.0 && tail > 0.0,
             "bank B: valve {valve} Pa, tail {tail}"
+        );
+    }
+
+    #[test]
+    fn a_path_ends_in_the_bore_before_its_side_branches() {
+        // a resonator or a balance tube hangs off the side: the path's exit is the pipe before
+        let pipe = Segment::Pipe {
+            length_m: 0.5,
+            diameter_m: 0.05,
+        };
+        let tube = Segment::Crossover {
+            length_m: 0.25,
+            diameter_m: 0.07,
+        };
+        let helmholtz = Segment::Resonator {
+            neck_diameter_m: 0.03,
+            neck_length_m: 0.05,
+            volume_m3: 1e-3,
+        };
+        assert_eq!(exit_diameter(&[pipe.clone(), tube.clone()]), 0.05);
+        assert_eq!(exit_diameter(&[pipe.clone(), tube, helmholtz]), 0.05);
+        assert_eq!(exit_diameter(&[]), 0.0);
+    }
+
+    #[test]
+    fn an_h_pipes_tees_split_a_pulse_by_the_tubes_area() {
+        // Kelly–Lochbaum at each tee: into a tube of area A₃ from two pipes of area A the
+        // pressure goes on at 2A/(2A + A₃), and out of it into the two at 2A₃/(A₃ + 2A), so bank
+        // B's valve hears 4·A·A₃/(2A + A₃)² of what reached A's tee: 4/9 with a tube of the
+        // pipes' bore, 4·(1/4)/(2.25)² = 0.19753 with half their bore (A₃ = A/4). Everything
+        // else on the way is the same: B's first pulse with the thin tube is 0.44444 of the other
+        // (hand).
+        let dt = 1.0 / 96_000.0;
+        let first_at_b = |tube_d: f64| {
+            let mut d = h_piped(true);
+            for s in &mut d.after_collector {
+                if let Segment::Crossover { diameter_m, .. } = s {
+                    *diameter_m = tube_d;
+                }
+            }
+            let mut net = ExhaustNet::new(&d, 2, dt);
+            let b: Vec<f64> = (0..(0.03 / dt) as usize)
+                .map(|k| {
+                    net.step(&[if k < 20 { 0.05 } else { 0.0 }, 0.0]);
+                    net.arriving(1)
+                })
+                .collect();
+            // the first pulse: the 40 samples from where B's valve first stirs
+            let top = b.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let s = b.iter().position(|v| v.abs() > 0.01 * top).unwrap();
+            b[s..s + 40].iter().fold(0.0f64, |m, v| m.max(v.abs()))
+        };
+        let ratio = first_at_b(0.025) / first_at_b(0.05);
+        assert!(
+            (ratio - 0.444_44).abs() < 0.02,
+            "thin over full bore {ratio:.4}"
         );
     }
 
