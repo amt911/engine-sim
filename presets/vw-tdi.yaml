@@ -65,7 +65,7 @@ engine:
     tail_spacing_m: 0.9
     after_collector:
     - kind: pipe
-      length_m: 0.4
+      length_m: 0.348
       diameter_m: 0.055
     - kind: catalyst
       length_m: 0.13
@@ -74,11 +74,11 @@ engine:
       wall_m: 0.000165
       cone_length_m: 0.052
     - kind: pipe
-      length_m: 1.0
+      length_m: 0.948
       diameter_m: 0.055
     - kind: muffler
       length_m: 0.35
-      diameter_m: 0.1175
+      diameter_m: 0.1384
       tube_diameter_m: 0.055
       packing_resistivity: 16000.0
       packing_porosity: 0.95
@@ -87,7 +87,7 @@ engine:
       diameter_m: 0.055
     - kind: muffler
       length_m: 0.45
-      diameter_m: 0.2072
+      diameter_m: 0.1384
       tube_diameter_m: 0.055
       packing_resistivity: 16000.0
       packing_porosity: 0.95

@@ -1440,8 +1440,8 @@ impl EngineDef {
     }
 
     /// A road car's exhaust after each collector from one rule for every car
-    /// ([`crate::exhaust::road_exhaust`]): a close-coupled catalyst and silencers of ten times
-    /// the collector's swept volume, on the car's own pipe. With the finite-volume pipes and
+    /// ([`crate::exhaust::road_exhaust`]): a close-coupled catalyst and two straight-through
+    /// silencers packed as measured ones are, on the car's own pipe. With the finite-volume pipes and
     /// the free tail jet it reads the 2nd order of Davies & Holland's production car (1999,
     /// Fig. 1(c)) at 6000 rpm (`a_production_exhaust_keeps_the_second_order_of_davies_at_6000`).
     fn with_road_exhaust(mut self) -> Self {
@@ -1543,6 +1543,13 @@ impl EngineDef {
             self.displacement_m3() / branches as f64,
             self.exhaust.tail_diameter_m,
         );
+        // its cones sit in the line from the collector: they take their length from the pipe on
+        let c = 2.0 * crate::exhaust::cones_of(&cat);
+        if let Some(crate::exhaust::Segment::Pipe { length_m, .. }) =
+            self.exhaust.after_collector.first_mut()
+        {
+            *length_m = crate::exhaust::tenth_mm((*length_m - c).max(0.0));
+        }
         self.exhaust.after_collector.insert(0, cat);
         self
     }
@@ -4704,11 +4711,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_road_car_carries_a_catalyst_and_silencers_of_ten_swept_volumes() {
-        // a road car has a catalyst and silencers totalling ten times its swept volume per
-        // collector (US 3,318,412's rule of thumb, `road_exhaust`), whoever drew the car, a box
-        // behind a bank's bypass valve with them; the LFA keeps its drawn valved silencer and the
-        // bridge-port race engine its open pipe
+    fn every_road_car_carries_a_catalyst_and_silencers_packed_as_measured() {
+        // a road car has a catalyst and straight-through silencers packed 41.7 mm deep round its
+        // own pipe (`road_exhaust`: the median of six measured automotive silencers), whoever
+        // drew the car, a box behind a bank's bypass valve with them; the LFA keeps its drawn
+        // valved silencer and the bridge-port race engine its open pipe
         use crate::exhaust::Segment;
         let road = [
             EngineDef::single(),
@@ -4724,8 +4731,6 @@ mod tests {
             EngineDef::vw_tdi(),
         ];
         for d in road {
-            let branches = d.exhaust.groups(d.cylinders).len().max(1) as f64;
-            let per_branch = d.displacement_m3() / branches;
             let valved = d.exhaust.bank_bypass().map(|b| &b.closed[..]);
             let path: Vec<Segment> =
                 [&d.exhaust.after_collector[..], valved.unwrap_or_default()].concat();
@@ -4745,19 +4750,22 @@ mod tests {
                 })
                 .sum();
             assert_eq!(cats, 1, "{}: {cats} catalysts", d.name);
-            // the shells are rounded to the pipe's 1.5×: within 10 %
-            assert!(
-                (volume / (10.0 * per_branch) - 1.0).abs() < 0.1,
-                "{}: silencers {volume} m³ for {per_branch} m³ swept",
-                d.name
-            );
-            // their tubes are the car's own pipe
+            assert!(volume > 0.0, "{}: no silencer", d.name);
+            // their tubes are the car's own pipe, the packing 41.7 mm deep round it
             for s in &path {
                 if let Segment::Muffler {
-                    tube_diameter_m, ..
+                    diameter_m,
+                    tube_diameter_m,
+                    ..
                 } = s
                 {
                     assert_eq!(*tube_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
+                    let depth = 0.5 * (diameter_m - tube_diameter_m);
+                    assert!(
+                        (depth - 0.0417).abs() < 1e-4,
+                        "{}: packed {depth} m",
+                        d.name
+                    );
                 }
             }
         }
@@ -8359,9 +8367,10 @@ mod tests {
     fn the_crossplane_crosses_its_banks_behind_the_catalysts() {
         // GM's LS3 cars (2010–15 Camaro SS, 2008–13 C6) leave the factory with an H-pipe between
         // the banks' lines behind the catalysts (the aftermarket X-pipes sold for them replace
-        // it). The preset's road line: 0.4 m pipe, catalyst, then 0.2 m, the 0.3 m balance tube
-        // of the pipes' 65 mm bore, and the remaining 0.8 m of the 1.0 m pipe on to the
-        // silencers.
+        // it). The preset's road line: pipe, catalyst, then 0.2 m, the 0.3 m balance tube of the
+        // pipes' 65 mm bore, and the rest of the 1.0 m pipe less the catalyst's outlet cone on to
+        // the silencers: a 3.081 L bank's Ø 0.1737 m brick on 65 mm pipes rises 54.35 mm, over
+        // 0.0696 m at 38°, so 1.0 − 0.0696 − 0.2 = 0.7304 m.
         use crate::exhaust::Segment;
         let d = EngineDef::crossplane_v8();
         let path = d.exhaust.path();
@@ -8381,9 +8390,13 @@ mod tests {
                     length_m: 0.3,
                     diameter_m: 0.065
                 },
-                pipe(0.8)
+                path[cat + 3].clone()
             ]
         );
+        let Segment::Pipe { length_m, .. } = path[cat + 3] else {
+            panic!("{:?}", path[cat + 3]);
+        };
+        assert!((length_m - 0.7304).abs() < 1e-9, "{length_m}");
         assert!(crate::config::validate(&d).is_ok());
     }
 
@@ -10334,8 +10347,9 @@ mod tests {
         // the figure; ≈ 98 at 3000, the dip ≈ 84 at 4000). The three 4-cylinders of the
         // exhaust's tests, the mean of their 2nd order at 6000 rpm, within 6 dB of it: the
         // figure's reading (±2) and the ground's 4 dB (it sits ≈ 4 dB lower in the free field)
-        // leave no tighter bound honest. Measured: inline-4 89.4, K20A 97.1, EJ25 95.4: mean
-        // 94.0 (5.0 short of the digitised value).
+        // leave no tighter bound honest. Measured: mean 101.2, 2.2 over the digitised value,
+        // with silencers packed as measured ones are (2026-12-01); 94.0 with the cans of ten
+        // swept volumes packed full (`crate::exhaust::PACKING_DEPTH_M`).
         //
         // Why not the 107 dB(A) OVERALL this test used to hold (FINDINGS 2026-11-15): the 2nd
         // order is a 200 Hz line, 88 dB(A) after weighting; the 19 dB between it and 107 is
@@ -11088,15 +11102,17 @@ mod tests {
         // the LFA, whose silencer is drawn at its bank merge: after each collector the
         // catalyst every road car carries (sized by its rule) and the tail pipe of its own
         // length and bore (the road cars without a drawn silencer carry the rule's,
-        // `every_road_car_carries_a_catalyst_and_silencers_of_ten_swept_volumes`)
+        // `every_road_car_carries_a_catalyst_and_silencers_packed_as_measured`)
         let d = EngineDef::lfa_v10();
         let branch = d.displacement_m3() / d.exhaust.collectors.len().max(1) as f64;
         assert_eq!(
             d.exhaust.after_collector,
             [
                 crate::exhaust::close_coupled_catalyst(branch, d.exhaust.tail_diameter_m),
+                // the line less the catalyst's two cones (a Ø 0.1534 m brick on 70 mm pipes rises
+                // 41.7 mm, over 0.0534 m at 38°): 1.88 − 0.1068 m
                 crate::exhaust::Segment::Pipe {
-                    length_m: d.exhaust.tail_length_m,
+                    length_m: 1.7732,
                     diameter_m: d.exhaust.tail_diameter_m,
                 }
             ],

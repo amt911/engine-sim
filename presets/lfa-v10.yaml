@@ -117,7 +117,7 @@ engine:
       wall_m: 0.000165
       cone_length_m: 0.0534
     - kind: pipe
-      length_m: 1.88
+      length_m: 1.7732
       diameter_m: 0.07
     merge:
       segments:
