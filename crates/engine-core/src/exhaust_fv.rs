@@ -26,6 +26,8 @@ struct Branch {
     /// The designed path after the collector, linear ([`crate::exhaust::after_collector`]), and
     /// its open end.
     duct: Duct,
+    /// The branch's own bypass silencer after the duct ([`ExhaustDef::branch_bypass`]).
+    valved: Option<crate::exhaust::Valved>,
     end: OpenEnd,
     /// The wave the collector sends into the duct at the last two pipe steps: the physics steps
     /// between get the straight line from the older to the newer, one pipe step late.
@@ -372,6 +374,17 @@ impl ExhaustFv {
                         crate::exhaust::LINING_SEGMENT_M,
                         memo,
                     ),
+                    valved: def.bank_bypass().map(|b| {
+                        let fallback = (def.tail_length_m, def.tail_diameter_m);
+                        crate::exhaust::Valved::new(
+                            b,
+                            def,
+                            fallback,
+                            dt,
+                            crate::exhaust::LINING_SEGMENT_M,
+                            memo,
+                        )
+                    }),
                     end: OpenEnd::new(def.outlet_diameter(), dt),
                     sent: [0.0; 2],
                     arriving: 0.0,
@@ -515,11 +528,16 @@ impl ExhaustFv {
         // the designed paths: what each collector sends, on its line between pipe steps
         let f = self.count as f64 / self.substeps as f64;
         let mut radiated = 0.0;
+        let dt = self.dt;
         match &mut self.shared {
             None => {
                 for (b, tail) in self.branches.iter_mut().zip(self.tails.iter_mut()) {
                     let sent = b.through_turbine(between(b.sent, f));
-                    let (reflected, out) = b.end.process(b.duct.at_far());
+                    let arriving = b.duct.at_far();
+                    let (reflected, out) = match &mut b.valved {
+                        None => b.end.process(arriving),
+                        Some(v) => v.step(&mut b.end, arriving, b.duct.end_areas().1, dt),
+                    };
                     b.duct.send(sent, reflected);
                     *tail = out;
                     radiated += out;
@@ -576,11 +594,21 @@ impl ExhaustFv {
         if let Some(sh) = &mut self.shared {
             sh.set_engine_speed(rpm);
         }
+        for v in self.branches.iter_mut().filter_map(|b| b.valved.as_mut()) {
+            v.set_engine_speed(rpm);
+        }
     }
 
-    /// A bypass valve's opening fraction (0 shut … 1 open), if the exhaust has one.
+    /// A bypass valve's opening fraction (0 shut … 1 open), if the exhaust has one (the banks'
+    /// valves follow the same speed: the first one's).
     pub fn bypass_opening(&self) -> Option<f64> {
-        self.shared.as_ref()?.bypass_opening()
+        match &self.shared {
+            Some(sh) => sh.bypass_opening(),
+            None => self
+                .branches
+                .iter()
+                .find_map(|b| b.valved.as_ref().map(crate::exhaust::Valved::opening)),
+        }
     }
 
     /// Mean outflow Mach number at each tail's open end ([`OpenEnd::set_outflow_mach`]).
@@ -590,6 +618,9 @@ impl ExhaustFv {
         }
         for (b, m) in self.branches.iter_mut().zip(mach) {
             b.end.set_outflow_mach(*m);
+            if let Some(v) = &mut b.valved {
+                v.set_outflow_mach(*m);
+            }
         }
     }
 
@@ -1051,6 +1082,56 @@ mod tests {
         let k = arrived.expect("nothing radiated");
         let t = k as f64 * DT;
         assert!((0.004..0.012).contains(&t), "arrived after {t} s");
+    }
+
+    #[test]
+    fn each_fv_bank_line_ends_in_its_own_valved_silencer() {
+        // as on the waveguide (`shut_each_banks_sound_goes_round_its_chambers_open_it_takes_the_
+        // short_way`): the closed path 0.9 m longer, 0.9/500 m/s (C_TAIL) = 1.8 ms = 345.6 steps
+        // at 192 kHz; the valve opens above 3000 rpm over its 0.3 s. Linear designed paths, as
+        // there
+        let pipe = |length_m: f64| crate::exhaust::Segment::Pipe {
+            length_m,
+            diameter_m: 0.05,
+        };
+        let d = ExhaustDef {
+            branch_bypass: Some(crate::exhaust::Bypass {
+                closed: vec![pipe(1.0)],
+                open: vec![pipe(0.1)],
+                tips: vec![pipe(0.1)],
+                valve_clearance_m: 0.0,
+                ..crate::exhaust::Bypass::default()
+            }),
+            steepening: false,
+            ..def()
+        };
+        let first = |rpm: f64| {
+            let mut net = ExhaustFv::new(&d, 1, DT);
+            assert_eq!(net.bypass_opening(), Some(0.0));
+            net.set_engine_speed(rpm);
+            for _ in 0..(0.4 / DT) as usize {
+                net.step();
+            }
+            let x = net.bypass_opening();
+            let mut out = Vec::new();
+            for k in 0..(0.02 / DT) as usize {
+                if k < 40 {
+                    net.add_valve_flow(0, 5e-7, 1004.5 * 600.0);
+                }
+                out.push(net.step());
+            }
+            let peak = out.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            // the cells smear the front over a millisecond, and the open run's first pulse is
+            // the paths' split of it: time the front's onset, not its body
+            let at = out.iter().position(|v| v.abs() > 1e-3 * peak).unwrap() as f64;
+            (at, x)
+        };
+        let ((shut, x_shut), (open, x_open)) = (first(1000.0), first(5000.0));
+        assert_eq!((x_shut, x_open), (Some(0.0), Some(1.0)));
+        assert!(
+            (shut - open - 345.6).abs() < 8.0,
+            "shut {shut}, open {open}"
+        );
     }
 
     #[test]

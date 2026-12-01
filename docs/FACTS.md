@@ -925,3 +925,22 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     1500 (it stalls at 1200).
   - Result: bridge-port idle pulse std 4.9 dB, slow modulation −15 dB (inside the recordings); the
     RENESIS stays smooth (1.3 dB), as Ohkubo's side-port engine is.
+- **Flat-plane V8: too quiet an exhaust was the wind (2026-12-01)**. The user heard "mucho viento".
+  Same-engine measurement (`same_engine.py --fpr 2`, held 6600 / 8000 rpm WOT): main wind −17.4 /
+  −17.0 dB, lowmid −8.7 / −6.5; five stock 458 clips (`yt/f458`) wind −31 … −39, lowmid −4 … −10
+  at 6–9 krpm. The block's mechanical sources are not inflated (Lalor SAE 800402); the exhaust was
+  quiet next to them. ISO 5130 stationary (0.5 m, 45°, 6750 rpm no load, `examples/stationary`
+  scratch): main 86.4 dB(A) at the exhaust, block 84.8; a stock 458 reads about 108 (owners'
+  figure, no certificate in hand).
+  - The 458's parts list (Eurospares group 0016, Speciale / Spider) has right and left catalysts,
+    connector pipes and rear silencers, no centre box; each rear silencer is bypassed by its own
+    valve under load (owners: about 3000 rpm). The road rule (`road_exhaust`, a centre box and
+    1.8 m of pipe) is a front-engined car's.
+  - Per-bank valved rear box on the road rule's path: ISO 95.4 dB(A) (the silencer path in
+    parallel still takes half the wave at the split). Mid-engine path (`mid_engine_exhaust`, all
+    ten swept volumes in the rear box) plus valve: ISO 110.5 dB(A) on the waveguide, 103.4 on FV.
+  - Wind with that exhaust: waveguide −14.9 / −15.5 (its steepened fronts fill 2–8 kHz: 99.6 dB
+    there at ISO against 75.6 on FV), FV −21.7 / −25.6; lowmid on FV −14.5 / −16.3 (less residual
+    than the recordings). FV costs the preset about +50 % CPU at Medium and High.
+  - With FV pipes the jet net never got the engine speed, so its bypass valves stayed shut (the
+    LFA's at Ultra too): fixed.

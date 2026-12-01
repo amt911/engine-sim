@@ -122,6 +122,11 @@ pub struct ExhaustDef {
     /// collector has its own tail. The waveguide exhaust only; the finite-volume one keeps the
     /// paths apart.
     pub merge: Option<Merge>,
+    /// Without a merge, a silencer with a bypass valve at the end of each collector's path, each
+    /// its own: the separate right and left rear silencers of the Ferrari 458 Italia (distinct
+    /// OE parts), each opened by its own valve under load. None: each path ends in its open end.
+    /// Ignored with a merge, whose shared duct carries its own ([`Merge::bypass`]).
+    pub branch_bypass: Option<Bypass>,
     /// The waveguide's smooth pipes steepen their waves into shocks and their walls take the
     /// highs (Msallam et al., *Acta Acustica* 86, 2000; Kirchhoff, Kinsler §9.9): see
     /// [`Pipe::steepening`]. Off: linear pipes (cheaper; what lower quality levels run).
@@ -271,6 +276,88 @@ impl Shell {
 }
 
 impl Valved {
+    /// `b`'s ducts, its valve shut, after a duct of `fallback` (length, bore) where a path
+    /// names none; the tips carry `def`'s `muffler_transmission`, the last duct before the open
+    /// end.
+    pub(crate) fn new(
+        b: &Bypass,
+        def: &ExhaustDef,
+        fallback: (f64, f64),
+        dt: f64,
+        lining_m: f64,
+        memo: &mut crate::silencer2d::EqMemo,
+    ) -> Self {
+        let mut duct = |path: &[Segment], t: f64| {
+            segments_duct(path, t, fallback, dt, lining_m, def.steepening, memo)
+        };
+        Valved {
+            closed: duct(&b.closed, 1.0),
+            open: duct(&b.open, 1.0),
+            tips: duct(&b.tips, def.muffler_transmission),
+            outlets: b
+                .outlets
+                .iter()
+                .map(|o| (duct(o, 1.0), OpenEnd::new(exit_diameter(o), dt)))
+                .collect(),
+            scratch: std::array::from_fn(|_| vec![0.0; b.outlets.len() + 1]),
+            baffle: b.baffle_open_area,
+            open_rpm: b.open_rpm,
+            travel_s: b.travel_s,
+            leak: valve_leak_share(b.valve_clearance_m, exit_diameter(&b.open)),
+            x: 0.0,
+            opening: false,
+            shell: Shell::new(
+                b.shell_thickness_m,
+                b.shell_density_kg_m3,
+                b.shell_area_m2,
+                b.shell_resonance_hz,
+                tail_reference_density() * C_TAIL,
+            ),
+        }
+    }
+
+    /// The valve's opening fraction, 0 shut … 1 open.
+    pub(crate) fn opening(&self) -> f64 {
+        self.x
+    }
+
+    /// The engine speed, rpm: the valve opens above its `open_rpm`.
+    pub(crate) fn set_engine_speed(&mut self, rpm: f64) {
+        self.opening = rpm > self.open_rpm;
+    }
+
+    /// `total` kg/s through the silencer: the open path takes it in proportion to its opening
+    /// (an estimate: the split follows the two paths' resistances), the tips all of it.
+    fn set_mean_flow(&mut self, total: f64) {
+        self.open.set_mean_flow(total * self.x);
+        self.closed.set_mean_flow(total * (1.0 - self.x));
+        self.tips.set_mean_flow(total);
+    }
+
+    /// Every pipe of the silencer's paths, tips and outlets.
+    fn for_each_pipe(&mut self, f: &mut impl FnMut(&mut Pipe)) {
+        for d in [&mut self.closed, &mut self.open, &mut self.tips] {
+            d.pipes_mut().iter_mut().for_each(&mut *f);
+        }
+        for (d, _) in &mut self.outlets {
+            d.pipes_mut().iter_mut().for_each(&mut *f);
+        }
+    }
+
+    /// The gas at `t` K and `m` kg/s through the paths (split as [`Self::set_mean_flow`]), then
+    /// the tips and the outlets.
+    fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) {
+        let (mo, mc) = (m * self.x, m * (1.0 - self.x));
+        let to = heat.duct(&mut self.open, t, mo);
+        let tc = heat.duct(&mut self.closed, t, mc);
+        let t = heat.duct(&mut self.tips, mixed([(to, mo), (tc, mc)].into_iter()), m);
+        // the tips share the flow evenly (an estimate: they are about alike)
+        let mt = m / self.outlets.len().max(1) as f64;
+        for (d, _) in &mut self.outlets {
+            heat.duct(d, t, mt);
+        }
+    }
+
     /// The tips' far end splits into the outlets, each radiating from its own end: returns
     /// (the wave back into the tips, the outlets' summed volume velocity × ρc per unit of their
     /// summed area — what one outlet of that area would radiate).
@@ -294,7 +381,7 @@ impl Valved {
         (leaving[0], flow / area)
     }
 
-    fn set_outflow_mach(&mut self, mach: f64) {
+    pub(crate) fn set_outflow_mach(&mut self, mach: f64) {
         for (_, e) in &mut self.outlets {
             e.set_outflow_mach(mach);
         }
@@ -304,7 +391,13 @@ impl Valved {
     /// valve moves, the junction where the paths split (the valve's loss on `open`), the one
     /// where they meet, and the open end. Returns (the wave back into the shared duct, the
     /// radiated signal).
-    fn step(&mut self, end: &mut OpenEnd, arriving: f64, duct_area: f64, dt: f64) -> (f64, f64) {
+    pub(crate) fn step(
+        &mut self,
+        end: &mut OpenEnd,
+        arriving: f64,
+        duct_area: f64,
+        dt: f64,
+    ) -> (f64, f64) {
         let rate = if self.travel_s > 0.0 {
             dt / self.travel_s
         } else {
@@ -503,13 +596,7 @@ pub fn road_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
         length_m,
         diameter_m: pipe_d,
     };
-    let silencer = |volume: f64, length_m: f64| Segment::Muffler {
-        length_m,
-        diameter_m: shell(volume, length_m).max(1.5 * pipe_d),
-        tube_diameter_m: pipe_d,
-        packing_resistivity: default_resistivity(),
-        packing_porosity: default_porosity(),
-    };
+    let silencer = |volume: f64, length_m: f64| road_silencer(volume, length_m, pipe_d);
     vec![
         pipe(0.4),
         close_coupled_catalyst(swept_m3, pipe_d),
@@ -519,6 +606,37 @@ pub fn road_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
         silencer(8.0 * swept_m3, 0.45),
         pipe(0.3),
     ]
+}
+
+/// [`road_exhaust`] on a mid-engined car: no room for a centre box between the engine and the
+/// tail, so the rule's whole silencer volume sits in the rear box, a short connector pipe (0.5 m,
+/// ESTIMATE) behind the catalyst. The Ferrari 458's exhaust parts are its right and left
+/// catalysts, connector pipes and rear silencers (Eurospares, 458 Speciale and Spider exhaust
+/// system diagrams, group 0016).
+pub fn mid_engine_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
+    let pipe = |length_m: f64| Segment::Pipe {
+        length_m,
+        diameter_m: pipe_d,
+    };
+    vec![
+        pipe(0.4),
+        close_coupled_catalyst(swept_m3, pipe_d),
+        pipe(0.5),
+        road_silencer(10.0 * swept_m3, 0.45, pipe_d),
+        pipe(0.3),
+    ]
+}
+
+/// A straight-through packed silencer of `volume` and `length_m` on `pipe_d` pipes, its shell
+/// never narrower than 1.5 pipes.
+fn road_silencer(volume: f64, length_m: f64, pipe_d: f64) -> Segment {
+    Segment::Muffler {
+        length_m,
+        diameter_m: shell(volume, length_m).max(1.5 * pipe_d),
+        tube_diameter_m: pipe_d,
+        packing_resistivity: default_resistivity(),
+        packing_porosity: default_porosity(),
+    }
 }
 
 /// A shell of `volume` and `length`, its diameter to a tenth of a millimetre: what a drawing
@@ -667,6 +785,7 @@ impl Default for ExhaustDef {
             tail_spacing_m: 0.9,
             after_collector: Vec::new(),
             merge: None,
+            branch_bypass: None,
             steepening: true,
             gas_temperature: false,
         }
@@ -767,6 +886,14 @@ impl ExhaustDef {
         }
     }
 
+    /// Each branch's own bypass silencer ([`Self::branch_bypass`]): none with a merge.
+    pub fn bank_bypass(&self) -> Option<&Bypass> {
+        if self.merge.is_some() {
+            return None;
+        }
+        self.branch_bypass.as_ref()
+    }
+
     /// Bore of the open end, m: the last segment's (a silencer's tube when it has one).
     pub fn outlet_diameter(&self) -> f64 {
         // a silencer's tube if it has one ([`exit_diameter`]); no bore: the tail's field
@@ -782,7 +909,7 @@ impl ExhaustDef {
         let outlets = self
             .merge
             .as_ref()
-            .and_then(|m| m.bypass.as_ref())
+            .map_or(self.bank_bypass(), |m| m.bypass.as_ref())
             .map(|b| b.outlets.as_slice())
             .unwrap_or_default();
         if !outlets.is_empty() {
@@ -854,6 +981,8 @@ struct Branch {
     losses: Vec<(f64, f64)>,
     /// Muffler can and tail pipe.
     tail: Duct,
+    /// The branch's own bypass silencer after the tail ([`ExhaustDef::branch_bypass`]).
+    valved: Option<Valved>,
     end: OpenEnd,
     /// A turbine between the collector and the tail, once the engine has said so
     /// ([`ExhaustNet::set_turbine_resistance`]).
@@ -929,8 +1058,9 @@ pub(crate) fn after_collector(
     lining_m: f64,
     memo: &mut crate::silencer2d::EqMemo,
 ) -> Duct {
-    // with a merge the muffler's transmission factor belongs to the shared duct's last pipe
-    let transmission = if def.merge.is_some() {
+    // with a merge or a bypass silencer the muffler's transmission factor belongs to the last
+    // pipe before the open end, theirs
+    let transmission = if def.merge.is_some() || def.bank_bypass().is_some() {
         1.0
     } else {
         def.muffler_transmission
@@ -1478,35 +1608,10 @@ impl Shared {
                 def.steepening,
                 memo,
             );
-            let valved = m.bypass.as_ref().map(|b| {
-                let mut duct = |path: &[Segment], t: f64| {
-                    segments_duct(path, t, fallback, dt, lining_m, def.steepening, memo)
-                };
-                Valved {
-                    closed: duct(&b.closed, 1.0),
-                    open: duct(&b.open, 1.0),
-                    tips: duct(&b.tips, def.muffler_transmission),
-                    outlets: b
-                        .outlets
-                        .iter()
-                        .map(|o| (duct(o, 1.0), OpenEnd::new(exit_diameter(o), dt)))
-                        .collect(),
-                    scratch: std::array::from_fn(|_| vec![0.0; b.outlets.len() + 1]),
-                    baffle: b.baffle_open_area,
-                    open_rpm: b.open_rpm,
-                    travel_s: b.travel_s,
-                    leak: valve_leak_share(b.valve_clearance_m, exit_diameter(&b.open)),
-                    x: 0.0,
-                    opening: false,
-                    shell: Shell::new(
-                        b.shell_thickness_m,
-                        b.shell_density_kg_m3,
-                        b.shell_area_m2,
-                        b.shell_resonance_hz,
-                        tail_reference_density() * C_TAIL,
-                    ),
-                }
-            });
+            let valved = m
+                .bypass
+                .as_ref()
+                .map(|b| Valved::new(b, def, fallback, dt, lining_m, memo));
             let tail_area = std::f64::consts::PI * 0.25 * def.tail_diameter_m.powi(2);
             let outlet_area = std::f64::consts::PI * 0.25 * def.radiating_diameter().powi(2);
             Shared {
@@ -1532,7 +1637,7 @@ impl Shared {
     /// The engine speed, rpm, that a bypass valve follows (it opens above its `open_rpm`).
     pub(crate) fn set_engine_speed(&mut self, rpm: f64) {
         if let Some(v) = &mut self.valved {
-            v.opening = rpm > v.open_rpm;
+            v.set_engine_speed(rpm);
         }
     }
 
@@ -1579,7 +1684,7 @@ impl Shared {
 
 /// A [`Bypass`]'s ducts and its valve's state.
 #[derive(Debug, Clone)]
-struct Valved {
+pub(crate) struct Valved {
     closed: Duct,
     open: Duct,
     tips: Duct,
@@ -1826,6 +1931,10 @@ impl ExhaustNet {
                     def.steepening,
                 ),
                 tail: after_collector(def, dt, lining_m, memo),
+                valved: def.bank_bypass().map(|b| {
+                    let fallback = (def.tail_length_m, def.tail_diameter_m);
+                    Valved::new(b, def, fallback, dt, lining_m, memo)
+                }),
                 end: OpenEnd::new(def.tail_diameter_m, dt),
                 turbine: None,
             })
@@ -1862,16 +1971,14 @@ impl ExhaustNet {
         for b in &mut self.branches {
             f(&mut b.collector);
             b.tail.pipes_mut().iter_mut().for_each(&mut f);
+            if let Some(v) = &mut b.valved {
+                v.for_each_pipe(&mut f);
+            }
         }
         if let Some(sh) = &mut self.shared {
             sh.duct.pipes_mut().iter_mut().for_each(&mut f);
             if let Some(v) = &mut sh.valved {
-                for d in [&mut v.closed, &mut v.open, &mut v.tips] {
-                    d.pipes_mut().iter_mut().for_each(&mut f);
-                }
-                for (d, _) in &mut v.outlets {
-                    d.pipes_mut().iter_mut().for_each(&mut f);
-                }
+                v.for_each_pipe(&mut f);
             }
         }
         if let Some(x) = &mut self.crossover {
@@ -1926,21 +2033,17 @@ impl ExhaustNet {
             let m = flow(per_branch, bi);
             let t = mixed(b.members.iter().map(|&i| (outs[i], flow(per_cyl, i))));
             let t = heat.pass(&mut b.collector, t, m);
-            tails.push((heat.duct(&mut b.tail, t, m), m));
+            let t = heat.duct(&mut b.tail, t, m);
+            if let Some(v) = &mut b.valved {
+                v.heat(heat, t, m);
+            }
+            tails.push((t, m));
         }
         if let Some(sh) = &mut self.shared {
             let m: f64 = per_branch.iter().sum();
             let t = heat.duct(&mut sh.duct, mixed(tails.iter().copied()), m);
             if let Some(v) = &mut sh.valved {
-                let (mo, mc) = (m * v.x, m * (1.0 - v.x));
-                let to = heat.duct(&mut v.open, t, mo);
-                let tc = heat.duct(&mut v.closed, t, mc);
-                let t = heat.duct(&mut v.tips, mixed([(to, mo), (tc, mc)].into_iter()), m);
-                // the tips share the flow evenly (an estimate: they are about alike)
-                let mt = m / v.outlets.len().max(1) as f64;
-                for (d, _) in &mut v.outlets {
-                    heat.duct(d, t, mt);
-                }
+                v.heat(heat, t, m);
             }
         }
         heat.outs = outs;
@@ -1993,16 +2096,15 @@ impl ExhaustNet {
             let total: f64 = per_branch.iter().sum();
             sh.duct.set_mean_flow(total);
             if let Some(v) = &mut sh.valved {
-                // the open path takes the flow in proportion to its opening (an estimate: the
-                // split follows the two paths' resistances)
-                v.open.set_mean_flow(total * v.x);
-                v.closed.set_mean_flow(total * (1.0 - v.x));
-                v.tips.set_mean_flow(total);
+                v.set_mean_flow(total);
             }
         }
         for (b, m) in self.branches.iter_mut().zip(per_branch) {
             b.collector.set_mean_flow(*m);
             b.tail.set_mean_flow(*m);
+            if let Some(v) = &mut b.valved {
+                v.set_mean_flow(*m);
+            }
         }
         self.update_gas();
     }
@@ -2039,6 +2141,9 @@ impl ExhaustNet {
         }
         for (b, m) in self.branches.iter_mut().zip(mach) {
             b.end.set_outflow_mach(*m);
+            if let Some(v) = &mut b.valved {
+                v.set_outflow_mach(*m);
+            }
         }
     }
 
@@ -2086,11 +2191,21 @@ impl ExhaustNet {
         if let Some(sh) = &mut self.shared {
             sh.set_engine_speed(rpm);
         }
+        for v in self.branches.iter_mut().filter_map(|b| b.valved.as_mut()) {
+            v.set_engine_speed(rpm);
+        }
     }
 
-    /// A bypass valve's opening fraction (0 shut … 1 open), if the net has one.
+    /// A bypass valve's opening fraction (0 shut … 1 open), if the net has one (the banks'
+    /// valves follow the same speed: the first one's).
     pub fn bypass_opening(&self) -> Option<f64> {
-        self.shared.as_ref()?.bypass_opening()
+        match &self.shared {
+            Some(sh) => sh.bypass_opening(),
+            None => self
+                .branches
+                .iter()
+                .find_map(|b| b.valved.as_ref().map(Valved::opening)),
+        }
     }
 
     /// The waves each primary last sent toward its valve (from its collector end) in the last
@@ -2318,7 +2433,10 @@ impl ExhaustNet {
                     } else {
                         b.tail.at_far()
                     };
-                    let (reflected, out) = b.end.process(arriving);
+                    let (reflected, out) = match &mut b.valved {
+                        None => b.end.process(arriving),
+                        Some(v) => v.step(&mut b.end, arriving, b.tail.end_areas().1, dt),
+                    };
                     radiated += out;
                     *tail_out = out;
                     let back = if noise { reflected + exit } else { reflected };
@@ -3320,6 +3438,103 @@ mod tests {
         );
     }
 
+    /// [`two_banks`] unmerged, each bank's pipe ending in its own bypass silencer
+    /// ([`ExhaustDef::branch_bypass`]): the closed path a 1.0 m pipe, the open one and the tips
+    /// 0.1 m, all of the bank pipe's 50 mm bore; sealed, as [`valved_banks`]. Linear pipes: a
+    /// pulse kept in one bore steepens and outruns C_TAIL by 3 % over the metre.
+    fn valved_bank_lines() -> ExhaustDef {
+        let pipe = |length_m: f64| Segment::Pipe {
+            length_m,
+            diameter_m: 0.05,
+        };
+        ExhaustDef {
+            branch_bypass: Some(Bypass {
+                closed: vec![pipe(1.0)],
+                open: vec![pipe(0.1)],
+                tips: vec![pipe(0.1)],
+                valve_clearance_m: 0.0,
+                ..Bypass::default()
+            }),
+            steepening: false,
+            ..two_banks(false)
+        }
+    }
+
+    #[test]
+    fn a_branch_bypass_round_trips_and_old_files_have_none() {
+        let old: ExhaustDef = serde_yaml_ng::from_str("primary_length_m: 0.5\n").unwrap();
+        assert_eq!(old.branch_bypass, None);
+        let d = valved_bank_lines();
+        let json: ExhaustDef = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        let yaml: ExhaustDef =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&d).unwrap()).unwrap();
+        assert_eq!((json, yaml), (d.clone(), d));
+    }
+
+    #[test]
+    fn each_bank_lines_valve_opens_above_its_speed() {
+        // the merged silencer's valve, on each bank's line: 0.3 s of travel, half open 0.15 s
+        // after the engine passes 3000 rpm
+        let dt = 1.0 / 48_000.0;
+        let mut net = ExhaustNet::new(&valved_bank_lines(), 2, dt);
+        assert_eq!(net.bypass_opening(), Some(0.0));
+        net.set_engine_speed(3500.0);
+        for _ in 0..(0.15 / dt).round() as usize {
+            net.step(&[0.0, 0.0]);
+        }
+        assert!((net.bypass_opening().unwrap() - 0.5).abs() < 1e-9);
+        // a merge has its own silencer: the banks' lines join it before any valve of theirs
+        let merged = ExhaustDef {
+            merge: two_banks(true).merge,
+            ..valved_bank_lines()
+        };
+        assert_eq!(ExhaustNet::new(&merged, 2, dt).bypass_opening(), None);
+    }
+
+    #[test]
+    fn shut_each_banks_sound_goes_round_its_chambers_open_it_takes_the_short_way() {
+        // bank A's pulse reaches its open end first through whichever path is open: the closed
+        // path is 0.9 m longer, 0.9/500 m/s (C_TAIL) = 1.8 ms = 172.8 steps at 96 kHz. Bank B's
+        // line, apart from A's, stays silent
+        let dt = 1.0 / 96_000.0;
+        let first = |rpm: f64| {
+            let mut net = ExhaustNet::new(&valved_bank_lines(), 2, dt);
+            net.set_engine_speed(rpm);
+            for _ in 0..(0.4 / dt) as usize {
+                net.step(&[0.0, 0.0]);
+            }
+            let (mut a, mut b) = (Vec::new(), 0.0f64);
+            for k in 0..(0.02 / dt) as usize {
+                a.push(net.step(&[if k < 5 { 0.05 } else { 0.0 }, 0.0]));
+                b = b.max(net.last_tails()[1].abs());
+            }
+            let peak = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let at = a.iter().position(|v| v.abs() > 0.05 * peak).unwrap() as f64;
+            (at, b)
+        };
+        let ((shut, quiet_shut), (open, quiet_open)) = (first(1000.0), first(5000.0));
+        assert!(
+            (shut - open - 172.8).abs() < 4.0,
+            "shut {shut}, open {open}"
+        );
+        assert_eq!((quiet_shut, quiet_open), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_bank_lines_outlets_radiate_through_their_summed_bore() {
+        // two 40 mm outlets after each bank's tips: √2 · 40 = 56.569 mm
+        let mut d = valved_bank_lines();
+        let b = d.branch_bypass.as_mut().unwrap();
+        b.outlets = vec![
+            vec![Segment::Pipe {
+                length_m: 0.2,
+                diameter_m: 0.04,
+            }];
+            2
+        ];
+        assert!((d.radiating_diameter() - 0.056_569).abs() < 1e-6);
+    }
+
     #[test]
     fn a_butterflys_leak_is_its_clearance_round_its_disc() {
         // the gap is a ring π·D·c of the bore's π·D²/4: 4c/D. By hand: 0.5 mm round an 85 mm
@@ -3616,6 +3831,36 @@ mod tests {
         assert!(
             matches!(path.last(), Some(Segment::Pipe { diameter_m, .. }) if *diameter_m == 0.05)
         );
+    }
+
+    #[test]
+    fn a_mid_engined_exhaust_holds_all_its_silencer_volume_in_the_rear_box() {
+        // 2.0 L in one branch, 50 mm pipes: catalyst Ø 0.1400 m as on the road exhaust; one rear
+        // box of 10 × 2.0 L = 20 L over 0.45 m → Ø √(4·0.02/(π·0.45)) = 0.2379 m; 0.4 m to the
+        // brick, 0.5 m on to the box, 0.3 m of tail
+        let pipe = |length_m: f64| Segment::Pipe {
+            length_m,
+            diameter_m: 0.05,
+        };
+        let path = mid_engine_exhaust(2.0e-3, 0.05);
+        assert_eq!(path.len(), 5);
+        assert_eq!(path[0], pipe(0.4));
+        assert!(
+            matches!(path[1], Segment::Catalyst { diameter_m, .. } if (diameter_m - 0.1400).abs() < 5e-4)
+        );
+        assert_eq!(path[2], pipe(0.5));
+        let Segment::Muffler {
+            length_m,
+            diameter_m,
+            tube_diameter_m,
+            ..
+        } = path[3]
+        else {
+            panic!("{:?}", path[3]);
+        };
+        assert_eq!((length_m, tube_diameter_m), (0.45, 0.05));
+        assert!((diameter_m - 0.2379).abs() < 5e-4, "{diameter_m}");
+        assert_eq!(path[4], pipe(0.3));
     }
 
     #[test]
