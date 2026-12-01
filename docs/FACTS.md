@@ -898,3 +898,30 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   - The default ear's two tips (1.1 m apart, 30°) cancel order 4 at 5500 rpm by 17 dB (29.6 dB at 30° against
     46.7 equidistant, exhaust alone): a free-field comb at one fixed point.
   - The 458's stock layout (do the banks meet in its rear silencer?) was not found; its preset is unchanged.
+- **The flame slows with burned gas as Rhodes & Keck measured, and gives out at 0.48 by moles
+  (2026-12-01, `fix/rotary-idle-residual`; probes `scratch-refs/rot/examples`, logs `scratch-refs/rot`)**:
+  - Why the bridge-port 13B did not "brap": at idle its charge is 53 % burned gas, but the
+    Metghalchi–Keck line (1 − 2.1 f) was held at f = 0.4 (× 0.16), so no cycle ever failed and the
+    residual's scatter did nothing. Eight bridge-port idle recordings (`scratch-refs/yt/bp`,
+    `rot/py/brap.py`): pulse-to-pulse level std 1.9–5.1 dB (median 2.9), slow modulation −14 … −25
+    dB, idle 820–2045 rpm (median 1545); main 1.07 dB and −35 dB.
+  - Rhodes & Keck (Heywood 2e eq. 9.41, Fig. 9.26: 1 − 2.06 x̃^0.77, x̃ the burned gas mole fraction,
+    measured to 0.3) slow the flame more than Metghalchi–Keck (× 0.64 against 0.79 at 10 %; Heywood:
+    0.175 by moles costs 55 %). Extrapolated to their zero (0.391) the inline-4 at Heywood Fig. 9.36's
+    point (1400 rpm, φ 1, MBT, 324 kPa imep) misfires 15 % of its cycles at 28 % EGR with an imep COV
+    of 63 % (measured: ≈ 2 %, 19 %). A straight line from their last point to zero at 0.48 gives COV
+    5.5 / 11.7 / 20.6 % at 20 / 25 / 28 % EGR (measured ≈ 9 / 13 / 19 %); 0.45 gave 6 / 17 / 31, 0.5
+    gave 5 / 10 / 16 (`rot/probe/fig936-x*.txt`).
+  - Residuals checked: the inline-4 at 1400 rpm sits on or a little under Heywood 2e Fig. 6.26 (9.3 % at
+    375 mmHg against 12–13 %); the K20A is 2–4 points over the 45° overlap curve, the flat-plane on
+    it, the cross-plane 3 under. Heywood 2e Table 7.1: some 25 % at idle. The RENESIS at 1500 rpm and
+    BMEP 300 kPa: 8.5–12 % against Ohkubo 2004 Fig. 16's 11.5 % (13B-REW 17 %).
+  - With the slower flame the idles sit where the residual (25–35 %) slows it steeply. The K20A's
+    VTC base opened 20° BTDC at the seat (4° ATDC at 1 mm on the sin² lobe), 16° earlier than
+    Niizato & Hayashi's base (20° ATDC at 1 mm, internal EGR ≈ 0, Fig. 10), and its idle swung
+    16–27 % after a blip under every gain swept; moved to the paper's base (map +16° elsewhere: the
+    same timing off idle; K20A-tuned and K20C1 inherit it). Idle loop: base air 0.55 → 0.7 of the
+    idle-air scale, KI 0.5 → 0.25, KP 0.6 → 1.3 (sweeps `rot/sweep*.txt`). The bridge-port idles at
+    1500 (it stalls at 1200).
+  - Result: bridge-port idle pulse std 4.9 dB, slow modulation −15 dB (inside the recordings); the
+    RENESIS stays smooth (1.3 dB), as Ohkubo's side-port engine is.
