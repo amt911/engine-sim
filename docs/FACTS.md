@@ -944,3 +944,17 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     than the recordings). FV costs the preset about +50 % CPU at Medium and High.
   - With FV pipes the jet net never got the engine speed, so its bypass valves stayed shut (the
     LFA's at Ultra too): fixed.
+- **Duct flow noise from Nelson & Morfey, not a fitted K (2026-12-01, `fix/duct-flow-nelson-morfey`)**:
+  `DuctJet` takes each abrupt expansion's plane-wave power from its own wake
+  (`flow_noise::expansion_power_w`: Borda–Carnot loss as Oldham & Ukpoho's obstruction, K²(St)
+  of their Fig. 9, summed over third octaves below the wide pipe's cut-on) instead of
+  W = K·ρ·A·U⁴/c with K = 2.5·10⁻⁵, one point fitted to Davies & Holland's 107 dB(A) that
+  FINDINGS 2026-11-15 already showed the jet cannot make. 50 → 100 mm at 100 m/s: 0.79 mW against
+  K's 4.09 mW (−7.1 dB); σ 0.5 about −16 dB. The flat-plane V8's wind (same-engine measure,
+  `scripts/realism/same_engine.py`) moves −17.4 → −18.1 dB at 6600 and −17.0 → −17.9 at 8000;
+  five stock 458 clips read −24 … −40 (median ≈ −30). Each stochastic source alone at 8000 WOT
+  (all others off, `scratch-refs/rot/wind/solo`): duct flow −19.3, piston slap −20.3, main
+  bearings −22.2, combustion jitter −24.6, flow noise −30.7, valvetrain −35.5, steepening −36.2,
+  valve jets −37.2; all off −42. The bridge-port 13B's wind is inside its own recordings
+  (held 6–9 krpm −6 … −9 against six dyno pulls −5 … −21, median ≈ −11): its broadband is the
+  steepened, jittered blowdown (steepening off: −7.5 → −22 dB floor, and the total +12.6 dB).

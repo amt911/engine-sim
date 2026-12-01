@@ -273,33 +273,9 @@ impl ValveJet {
     }
 }
 
-/// The duct-flow constant K of [`duct_flow_power_w`], dimensionless, one for every engine:
-/// the fraction of ρ·A·U³ (the jet's kinetic power flux, scaled by M) radiated as sound. Set
-/// once against a measured production exhaust: Davies & Holland (JSV 223(3), 1999, Fig. 1(c)), a
-/// 4-cylinder at 0.25 m reading ≈ 80 / 88 / 107 dB(A) at 1000 / 3000 / 6000 rpm full load.
-/// (The open end no longer uses it, FINDINGS 2026-11-15: the free jet is [`jet_oaspl_db`]; 107 dB(A)
-/// is broadband the far-field jet cannot make.) Three 4-cylinder presets with the rule-sized road
-/// silencers on the FV exhaust fit it best at
-/// 2.5·10⁻⁵ (6000 rpm: −1.2 dB mean; rms over the three speeds 5.7 dB, the rest the pulses'
-/// own +8 dB at 3000; `scripts/realism/` and `docs/FINDINGS.md`, 2026-11-06). The treble's
-/// firing-rhythm modulation does not set it: the flow noise follows the pulses it rides on.
-pub const DUCT_FLOW_K: f64 = 2.5e-5;
 /// Mach number up to which flow noise in ducts was measured to scale as U⁴/c (Davies &
 /// Holland 1999, §4: "with M < 0.3, which is typical for intake and exhaust flows").
 pub const DUCT_U4_MACH_LIMIT: f64 = 0.3;
-
-/// Acoustic power of the flow noise made where a jet of area `a_jet` (m²) at speed `u` (m/s)
-/// leaves an abrupt area expansion, in gas of density `rho` and sound speed `c`, W:
-/// W = K·ρ·A·U⁴/c — the scaling measured in ducts carrying only plane waves (Davies & Holland,
-/// "I.C. engine intake and exhaust system noise", JSV 223(3), 1999, §4; vortex shedding at the
-/// expansion and shear-layer mixing). No flow, or flow back towards the jet: 0.
-pub fn duct_flow_power_w(k: f64, rho: f64, a_jet: f64, u: f64, c: f64) -> f64 {
-    if u <= 0.0 || c <= 0.0 {
-        return 0.0;
-    }
-    let u2 = u * u;
-    k * rho * a_jet * u2 * u2 / c
-}
 
 /// First cut-on of a round duct of diameter `d`, Hz: 1.84·c/(π·d), the first diametral mode
 /// (Munjal, *Acoustics of Ducts and Mufflers*); below it only plane waves propagate.
@@ -327,7 +303,8 @@ fn white(rng: &mut u64) -> f64 {
     (x - 0.5) * 12f64.sqrt()
 }
 
-/// The flow noise of one abrupt area expansion ([`duct_flow_power_w`]) as the plane-wave
+/// The flow noise of one abrupt area expansion (Nelson & Morfey's wake of the step,
+/// [`crate::flow_noise::expansion_power_w`]) as the plane-wave
 /// pressure it sends each way into a duct of **1 m²** — the caller scales it by 1/√A of each
 /// side (p ∝ 1/√A, [`plane_wave_rms_pa`]). Seeded white noise through Tam's fine-scale shape
 /// ([`FineScale`]) peaking at 0.2·U/D_jet (the shear layer's Strouhal number, as the valve jets);
@@ -362,8 +339,7 @@ impl DuctJet {
             self.shelf = 0.0;
             return 0.0;
         }
-        let a_jet = 0.25 * PI * d_jet * d_jet;
-        let w = duct_flow_power_w(DUCT_FLOW_K, rho, a_jet, u, c);
+        let w = crate::flow_noise::expansion_power_w(u, d_jet, d_down, rho, c);
         let level = plane_wave_rms_pa(w, rho * c, 1.0);
         let f_peak = (PEAK_STROUHAL * u / d_jet).min(0.05 / dt);
         let kept = (2.0 * f_peak * ValveJet::SHAPE_INTEGRAL * dt).sqrt();
@@ -634,16 +610,6 @@ mod tests {
     // --- duct flow noise (Davies & Holland 1999, §4) ---
 
     #[test]
-    fn the_duct_law_by_hand() {
-        // W = K·ρ·A·U⁴/c = 1e-4 · 0.6 · 2e-3 · 50⁴ / 500 = 1e-4 · 7500 / 500 = 1.5e-3 W
-        let w = duct_flow_power_w(1e-4, 0.6, 2e-3, 50.0, 500.0);
-        assert!((w - 1.5e-3).abs() < 1e-12, "{w}");
-        // U⁴: twice the speed, sixteen times the power
-        let w2 = duct_flow_power_w(1e-4, 0.6, 2e-3, 100.0, 500.0);
-        assert!((w2 / w - 16.0).abs() < 1e-9, "{}", w2 / w);
-    }
-
-    #[test]
     fn cut_on_of_a_50mm_pipe_in_hot_gas() {
         // 1.84·500/(π·0.05) = 920/0.157080 = 5856.9 Hz
         let f = duct_cut_on_hz(500.0, 0.05);
@@ -690,10 +656,21 @@ mod tests {
 
     #[test]
     fn the_duct_jet_rms_follows_u_squared() {
-        // p ∝ √W ∝ U²; a 20 mm downstream duct puts the cut-on at 14.6 kHz, out of the way
+        // p ∝ √W ∝ U²; 10 mm into a 20 mm duct puts the cut-on at 14.6 kHz, out of the way
         let r =
-            duct_rms(40.0, 0.05, 0.02, 1.0 / 48_000.0) / duct_rms(20.0, 0.05, 0.02, 1.0 / 48_000.0);
+            duct_rms(40.0, 0.01, 0.02, 1.0 / 48_000.0) / duct_rms(20.0, 0.01, 0.02, 1.0 / 48_000.0);
         assert!((r - 4.0).abs() < 0.4, "{r}");
+    }
+
+    #[test]
+    fn a_duct_jet_is_as_loud_as_its_expansions_wake() {
+        // the synthesized plane wave carries Nelson & Morfey's power of the step
+        // ([`crate::flow_noise::expansion_power_w`]): p = √(½·W·ρc/A) on a 1 m² duct; the cut-on
+        // (14.6 kHz) sits above the noise's band, so the shelf takes nothing
+        let w = crate::flow_noise::expansion_power_w(40.0, 0.01, 0.02, 0.6, 500.0);
+        let p = plane_wave_rms_pa(w, 0.6 * 500.0, 1.0);
+        let r = duct_rms(40.0, 0.01, 0.02, 1.0 / 48_000.0) / p;
+        assert!((r - 1.0).abs() < 0.15, "{r}");
     }
 
     #[test]

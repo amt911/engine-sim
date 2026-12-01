@@ -2429,7 +2429,8 @@ impl ExhaustNet {
     /// Advance one step. `flows[i]`: mass flow (kg/s) from cylinder `i` into its primary
     /// (negative = reversion). Valve end: p⁺ = p⁻ + c·ṁ/A. Returns the radiated pressure
     /// summed over the tail pipes.
-    /// The duct flow noise's mix: 1 = Davies' law at [`crate::jet_noise::DUCT_FLOW_K`], 0 = off
+    /// The duct flow noise's mix: 1 = Nelson & Morfey's wake of each step
+    /// ([`crate::flow_noise::expansion_power_w`]), 0 = off
     /// (the net exactly as without it).
     pub fn set_duct_flow(&mut self, gain: f64) {
         self.duct_flow.gain = gain.max(0.0);
@@ -2768,31 +2769,36 @@ pub(crate) mod tests {
         let def = crate::engine::EngineDef::inline4().exhaust;
         let mut net = super::ExhaustNet::new(&def, 4, dt);
         setup(&mut net);
-        (0..(0.6 / dt) as usize)
+        (0..(1.2 / dt) as usize)
             .map(|_| net.step(&[flow; 4]))
             .collect()
     }
+
+    /// The last 0.2 s of [`steady_inline4`]: after a second the pipes' ringing from the flow's
+    /// start has died away (it falls about 21 dB every 0.2 s through the road silencers: a
+    /// power of 1e4 at 0.4–0.6 s, 4e-3 at 1.0–1.2 s, measured 2026-12-01).
+    const STEADY_FROM: usize = 48_000;
 
     #[test]
     fn an_expansion_with_flow_hisses() {
         let dt = 1.0 / 48_000.0;
         let off = steady_inline4(|n| n.set_duct_flow(0.0), 0.03);
         let on = steady_inline4(|n| n.set_duct_flow(1.0), 0.03);
-        // the last 0.2 s: the pipes' ringing from the flow's start has died away
         let (a, b) = (
-            band_power(&off[19_200..], dt, 1000.0, 5000.0),
-            band_power(&on[19_200..], dt, 1000.0, 5000.0),
+            band_power(&off[STEADY_FROM..], dt, 1000.0, 5000.0),
+            band_power(&on[STEADY_FROM..], dt, 1000.0, 5000.0),
         );
         assert!(b > 2.0 * a && b > 0.0, "on {b:.3e} off {a:.3e}");
     }
 
     #[test]
     fn the_open_end_is_left_to_the_free_jet() {
-        // Measured on K20A, EJ25 and the inline-4 (2026-11-15): with only the open end's site on
-        // the engine's 2-8 kHz floor was what all sites made together, with every other site on
-        // and the exit off it was the floor without any (the others' noise passes the silencers'
-        // loss). The exit off leaves the net with the inner sites only: the 1-5 kHz power it adds
-        // over no duct noise is under a tenth of what the exit adds
+        // Measured on K20A, EJ25 and the inline-4 (2026-11-15): the in-duct law at the open end
+        // made the engine's whole 2-8 kHz floor, a second source for the free jet's mixing noise
+        // (`sound.flow_noise`, SAE ARP876). Nelson & Morfey's wake needs a wider passage
+        // downstream to form in; a tail into the air has none, so its site is silent: the net
+        // with the exit's site and without it is the same, bit for bit, and only the inner sites
+        // hiss
         let dt = 1.0 / 48_000.0;
         let off = steady_inline4(|n| n.set_duct_flow(0.0), 0.03);
         let on = steady_inline4(|n| n.set_duct_flow(1.0), 0.03);
@@ -2804,11 +2810,13 @@ pub(crate) mod tests {
             },
             0.03,
         );
-        let band = |x: &[f64]| band_power(&x[19_200..], dt, 1000.0, 5000.0);
-        let (a, b, c) = (band(&off), band(&on), band(&inner));
+        assert_eq!(bits_hash(&on), bits_hash(&inner));
+        let band = |x: &[f64]| band_power(&x[STEADY_FROM..], dt, 1000.0, 5000.0);
         assert!(
-            b - a > 0.0 && (c - a).abs() < 0.1 * (b - a),
-            "off {a:.3e} on {b:.3e} no exit {c:.3e}"
+            band(&on) > band(&off),
+            "off {:.3e} on {:.3e}",
+            band(&off),
+            band(&on)
         );
     }
 

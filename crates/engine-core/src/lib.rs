@@ -10,6 +10,7 @@ pub mod engine;
 pub mod engine_bay;
 pub mod exhaust;
 pub mod exhaust_fv;
+pub mod flow_noise;
 pub mod friction;
 pub mod fuel;
 pub mod fv;
