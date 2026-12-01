@@ -65,15 +65,15 @@ pub fn unburnt(fuel: f64, air: f64, released: f64) -> (f64, f64) {
 }
 
 /// Whether `fuel` and `air` kg mixed through `m` kg of gas at `t_k` and `p_pa` can carry a flame:
-/// a Metghalchi–Keck laminar speed above zero for its equivalence ratio, with the rest of the
-/// gas as diluent within the fit's measured 0–0.4 ([`crate::combustion::laminar_flame_speed`]).
+/// a laminar speed above zero for its equivalence ratio with the rest of the gas as diluent
+/// ([`crate::combustion::laminar_flame_speed`]: none past 0.466 of burned gas by mass).
 pub fn flammable(fuel: f64, air: f64, m: f64, t_k: f64, p_pa: f64) -> bool {
     if fuel <= 0.0 || air <= 0.0 {
         return false;
     }
     let diluent = 1.0 - (fuel + air) / m.max(fuel + air);
     let phi = fuel * AFR_STOICH / air;
-    diluent <= 0.4 && crate::combustion::laminar_flame_speed(phi, t_k, p_pa, diluent) > 0.0
+    crate::combustion::laminar_flame_speed(phi, t_k, p_pa, diluent) > 0.0
 }
 
 /// Unburnt fuel and air in one exhaust primary, kg.

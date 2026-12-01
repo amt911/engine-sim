@@ -23,16 +23,47 @@ pub fn charge_energy(trapped_mass_kg: f64, afr: f64, efficiency: f64) -> f64 {
     trapped_mass_kg / (1.0 + afr) * LHV_GASOLINE * efficiency
 }
 
+/// Moles per kg of burned gas over unburned charge: the gas constants of
+/// [`crate::thermo::burned`] and [`crate::thermo::unburned`], 289.06 / 273.43 J/(kg·K).
+const BURNED_MOLES_PER_UNBURNED: f64 = 289.06 / 273.43;
+
+/// Burned gas mole fraction at which the flame gives out. Rhodes & Keck measured to 0.3, where
+/// their fit has a fifth of the undiluted speed left; extrapolated, it reaches zero at 0.391, and
+/// an engine held at 1400 rpm and 324 kPa imep (Heywood 2e Fig. 9.36) would then misfire 15 % of
+/// its cycles at 28 % EGR (≈ 36 % burned gas), where the measured engine misfired about 2 % and its
+/// imep COV was 13 % at 25 % EGR and 19 % at 28 %. From their last point the speed falls in a
+/// straight line to zero here: the model's COV is then 11.7 % and 20.6 % there, 5.5 % at 20 % EGR
+/// (9 % measured), with 3.6 % partial burns at 28 % (≈ 2–3 %). Limits of 0.45 and 0.5 gave 17 / 31 %
+/// and 10 / 16 % (2026-12-01): a fit to that engine, ESTIMATE.
+const FLAME_DILUTION_LIMIT: f64 = 0.48;
+/// Rhodes & Keck's last measured diluent mole fraction (Fig. 9.26).
+const RHODES_KECK_LAST: f64 = 0.3;
+
 /// Laminar burning velocity of a gasoline–air mixture, m/s: Metghalchi & Keck, Combust. Flame
-/// 48 (1982), eq. 24 with the RMFD-303 (indolene) fit — S_L = S_L0(φ)·(T_u/298)^α·(p/1 atm)^β·
-/// (1 − 2.1 f), S_L0 = B_m + B₂(φ − φ_m)² (Table 3A: 27.58, −78.34 cm/s, φ_m = 1.13),
-/// α = 2.18 − 0.8(φ − 1), β = −0.16 + 0.22(φ − 1) (eqs. 16–17). `f` is the diluent (burned
-/// residual) mass fraction; the fit covers 0–0.2 and is held at its f = 0.4 value beyond that.
+/// 48 (1982), eq. 24 with the RMFD-303 (indolene) fit — S_L0(φ)·(T_u/298)^α·(p/1 atm)^β,
+/// S_L0 = B_m + B₂(φ − φ_m)² (Table 3A: 27.58, −78.34 cm/s, φ_m = 1.13), α = 2.18 − 0.8(φ − 1),
+/// β = −0.16 + 0.22(φ − 1) (eqs. 16–17) — slowed by burned gas as Rhodes & Keck measured it with
+/// a diluent of the products' heat capacity (SAE 850047, 1985; Heywood, *ICE Fundamentals* 2e,
+/// eq. 9.41, Fig. 9.26): × (1 − 2.06 x̃^0.77), x̃ the burned gas's mole fraction. `f` is its mass
+/// fraction. Measured to x̃ = 0.3 (× 0.185); beyond, a straight line to zero at
+/// [`FLAME_DILUTION_LIMIT`] (x̃ 0.48, f 0.466), past which the speed is negative: no flame.
 pub fn laminar_flame_speed(phi: f64, t_u: f64, p_pa: f64, f: f64) -> f64 {
     let s0 = 0.2758 - 0.7834 * (phi - 1.13).powi(2);
     let alpha = 2.18 - 0.8 * (phi - 1.0);
     let beta = -0.16 + 0.22 * (phi - 1.0);
-    let dilution = 1.0 - 2.1 * f.clamp(0.0, 0.4);
+    let f = f.clamp(0.0, 1.0);
+    let x = f * BURNED_MOLES_PER_UNBURNED / (f * BURNED_MOLES_PER_UNBURNED + 1.0 - f);
+    let rhodes_keck = |x: f64| 1.0 - 2.06 * x.powf(0.77);
+    let dilution = if x <= RHODES_KECK_LAST {
+        rhodes_keck(x)
+    } else {
+        rhodes_keck(RHODES_KECK_LAST) * (FLAME_DILUTION_LIMIT - x)
+            / (FLAME_DILUTION_LIMIT - RHODES_KECK_LAST)
+    };
+    if s0 <= 0.0 || dilution <= 0.0 {
+        // past either zero there is no flame (two negatives are not a speed)
+        return s0.min(dilution).min(0.0);
+    }
     s0 * (t_u / 298.0).powf(alpha) * (p_pa / 101_325.0).powf(beta) * dilution
 }
 
@@ -338,19 +369,52 @@ mod tests {
             0.262_561,
             max_relative = 1e-5
         );
-        // 596 K, 4 atm, 10 % diluent: × 2^2.18 = 4.53154, × 4^−0.16 = 0.801070, × (1 − 0.21)
-        // → 0.262561·4.53154·0.801070·0.79 = 0.752962 m/s (eqs. 16, 17, 24)
+        // 596 K, 4 atm, 10 % burned gas by mass: × 2^2.18 = 4.53154, × 4^−0.16 = 0.801070
+        // (eqs. 16, 17); 10 % by mass is 28.906 / (28.906 + 246.087) = 0.105115 by moles (burned
+        // 289.06, unburned 273.43 J/(kg·K)), × (1 − 2.06·0.105115^0.77) = 0.636462 (Heywood 2e
+        // eq. 9.41) → 0.262561·4.53154·0.801070·0.636462 = 0.606623 m/s
         assert_relative_eq!(
             laminar_flame_speed(1.0, 596.0, 4.0 * ATM, 0.1),
-            0.752_962,
+            0.606_623,
             max_relative = 1e-4
         );
-        // past the fit, the dilution floors at f = 0.4: 1 − 0.84 = 0.16
-        assert_relative_eq!(
-            laminar_flame_speed(1.0, 298.0, ATM, 0.6),
-            0.16 * 0.262_561,
-            max_relative = 1e-5
+    }
+
+    #[test]
+    fn the_mole_ratio_is_the_mixtures_gas_constants() {
+        let r = crate::thermo::burned().r / crate::thermo::unburned().r;
+        assert_relative_eq!(BURNED_MOLES_PER_UNBURNED, r, max_relative = 2e-4);
+    }
+
+    #[test]
+    fn burned_gas_slows_the_flame_as_rhodes_and_keck_measured() {
+        let ratio = |f: f64| laminar_flame_speed(1.0, 298.0, ATM, f) / 0.262_561;
+        // Heywood 2e §9.3: a burned-gas mole fraction of 0.175 "reduces the laminar burning
+        // velocity by 55%"; 0.175 by moles is 0.167119 by mass (hand, R 289.06 / 273.43)
+        assert!(
+            (ratio(0.167_119) - 0.45).abs() < 0.02,
+            "{}",
+            ratio(0.167_119)
         );
+        // Fig. 9.26: its last point, 0.3 by moles (0.288458 by mass), reads 0.19
+        assert!(
+            (ratio(0.288_458) - 0.19).abs() < 0.01,
+            "{}",
+            ratio(0.288_458)
+        );
+        // past the measurements it falls in a straight line from that point, 1 − 2.06·0.3^0.77
+        // = 0.184825, to nothing at 0.48 by moles: halfway, 0.39 by moles (0.376859 by mass),
+        // 0.0924127 (hand)
+        assert!(
+            (ratio(0.376_859) - 0.092_413).abs() < 2e-4,
+            "{}",
+            ratio(0.376_859)
+        );
+        // and at 0.48 by moles (0.466144 by mass) the flame has no speed left
+        assert!(laminar_flame_speed(1.0, 596.0, 4.0 * ATM, 0.467) <= 0.0);
+        assert!(laminar_flame_speed(1.0, 596.0, 4.0 * ATM, 0.465) > 0.0);
+        // nor does a mixture too lean to burn (S_L0 < 0 below φ 0.537) when diluted past it too
+        assert!(laminar_flame_speed(0.5, 596.0, 4.0 * ATM, 0.5) <= 0.0);
     }
 
     #[test]
