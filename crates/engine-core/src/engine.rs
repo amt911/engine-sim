@@ -509,8 +509,11 @@ impl EngineDef {
             },
             redline_rpm: 9500.0,
             // the overlap dilutes the idle charge with the exhaust it pushes into the intake:
-            // such builds idle higher on a cracked-open throttle, and lumpy
-            idle_rpm: 1200.0,
+            // such builds idle higher on a cracked-open throttle, and lumpy. Eight recordings
+            // of bridge-ported 13Bs at idle fire at 820–2045 rpm, median 1545 (firing rate of
+            // the envelope, FACTS 2026-12-01); at 1200 the misfires of its diluted charge
+            // (Rhodes & Keck's flame) let it stall
+            idle_rpm: 1500.0,
             idle_throttle: 0.018,
             exhaust: ExhaustDef {
                 // each rotor keeps its own pipe here: with both rotors in this short-primary,
@@ -718,12 +721,16 @@ impl EngineDef {
             // 6000 rpm), so until a primary source gives their timing the exhaust keeps one lobe
             // (spec 2026-10-26).
             intake_valve: ValveTiming {
-                open_deg: 340.0,
+                // the VTC's base (no advance): opening 20° ATDC at 1 mm lift, Niizato & Hayashi's
+                // "Base" (Fig. 10, 1500 rpm light load, internal EGR ≈ 0), where "VTC reduces the
+                // amount of valve overlap to minimize rpm fluctuation in the idling range" (§3):
+                // the sin² lobe reaches 1 mm 24.3° after it opens, so 4° BTDC at the seat
+                open_deg: 356.0,
                 duration_deg: 265.0,
                 max_lift_m: 0.0124,
                 diameter_m: 0.0495,
                 high: Some(crate::valve::CamLobe {
-                    open_deg: 322.0,
+                    open_deg: 338.0,
                     duration_deg: 301.0,
                     max_lift_m: 0.017_74,
                 }),
@@ -779,74 +786,76 @@ impl EngineDef {
             }),
             // VTC on the intake camshaft (Honda R&D Technical Review 12-2, 2000, Niizato &
             // Hayashi): VTEC by speed, VTC by load. Its range spans intake openings over ~60°
-            // (Fig. 8): 50° here; the 30 °/s rate is a control limit (US 7,467,611). At full load
+            // (Fig. 8) to 73° (Fig. 10): 66° here, from the base at idle; the 30 °/s rate is a
+            // control limit (US 7,467,611). Every point but idle's is 16° more advance than it
+            // was when the base opened 16° earlier (2026-12-01): the same timing off idle. At full load
             // "VTC establishes the valve timing which will optimize the torque in response to
             // engine speed" (§6.1, p. 51): the full-load advances are this model's own torque optimum,
             // swept in 10° steps on the dyno (low lobe below 6000 rpm, VTEC lobe above). At light
             // load the cam advances for internal EGR (Fig. 4); those degrees are estimates.
             intake_phaser: Some(crate::valve::Phaser {
-                range_deg: 50.0,
+                range_deg: 66.0,
                 rate_deg_s: 30.0,
                 map: vec![
                     crate::valve::PhaserPoint {
                         rpm: 1000.0,
-                        full_load_deg: 10.0,
+                        full_load_deg: 26.0,
                         no_load_deg: 0.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 1500.0,
-                        full_load_deg: 35.0,
-                        no_load_deg: 9.0,
+                        full_load_deg: 51.0,
+                        no_load_deg: 25.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 2000.0,
-                        full_load_deg: 20.0,
-                        no_load_deg: 18.0,
+                        full_load_deg: 36.0,
+                        no_load_deg: 34.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 3000.0,
-                        full_load_deg: 35.0,
-                        no_load_deg: 35.0,
+                        full_load_deg: 51.0,
+                        no_load_deg: 51.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 3500.0,
-                        full_load_deg: 20.0,
-                        no_load_deg: 33.0,
+                        full_load_deg: 36.0,
+                        no_load_deg: 49.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 4000.0,
-                        full_load_deg: 10.0,
-                        no_load_deg: 31.0,
+                        full_load_deg: 26.0,
+                        no_load_deg: 47.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 5000.0,
-                        full_load_deg: 5.0,
-                        no_load_deg: 28.0,
+                        full_load_deg: 21.0,
+                        no_load_deg: 44.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 5500.0,
-                        full_load_deg: 5.0,
-                        no_load_deg: 26.0,
+                        full_load_deg: 21.0,
+                        no_load_deg: 42.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 6000.0,
-                        full_load_deg: 20.0,
-                        no_load_deg: 24.0,
+                        full_load_deg: 36.0,
+                        no_load_deg: 40.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 6500.0,
-                        full_load_deg: 10.0,
-                        no_load_deg: 23.0,
+                        full_load_deg: 26.0,
+                        no_load_deg: 39.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 7500.0,
-                        full_load_deg: 10.0,
-                        no_load_deg: 20.0,
+                        full_load_deg: 26.0,
+                        no_load_deg: 36.0,
                     },
                     crate::valve::PhaserPoint {
                         rpm: 8000.0,
-                        full_load_deg: 0.0,
-                        no_load_deg: 20.0,
+                        full_load_deg: 16.0,
+                        no_load_deg: 36.0,
                     },
                 ],
             }),
@@ -1657,8 +1666,10 @@ const LIMITER_HYSTERESIS_RPM: f64 = 200.0;
 /// Proportional term: 0.6 damps the integral working through the crank's inertia (a PI on an
 /// integrating plant takes its damping from P). At 0.05 a flat-plane V8 released from a blip
 /// hunted 32 % about its idle for seconds; a sweep of 0.05/0.3/0.6/1.0 over eleven presets
-/// (2026-11-06) left 0.6 the smallest worst case of the piston engines (12 %).
-const IAC_KP: f64 = 0.6;
+/// (2026-11-06) left 0.6 the smallest worst case of the piston engines (12 %). With the flame
+/// slowed by its residual as Rhodes & Keck measured, the flat-plane V8 swung 25 % (0.6) and
+/// 16 % (1.0) after a blip, and 1.6 left it 37 %: 1.3 (2026-12-01).
+const IAC_KP: f64 = 1.3;
 /// The share of the target speed within which the proportional term acts (the idle's band: the
 /// hunting it damps swung 10–30 %). ESTIMATE.
 const IAC_P_BAND: f64 = 0.2;
@@ -1669,7 +1680,12 @@ const DIESEL_IDLE_KI_PER_S: f64 = 1.0;
 const DIESEL_IDLE_MAX_FUEL: f64 = 0.4;
 /// The top governor cuts the fuel to zero over this many rpm before the redline.
 const DIESEL_GOVERNOR_DROOP_RPM: f64 = 300.0;
-const IAC_KI_PER_S: f64 = 0.5;
+/// Integral gain of the air path, per second. 0.5 until the flame slowed with burned gas as
+/// Rhodes & Keck measured ([`crate::combustion::laminar_flame_speed`]): the idle then sits
+/// where the residual (25–35 %) slows the flame steeply, and at 0.5 the K20A and the V8s swung
+/// into it and stalled; 0.25 held every preset through the start → idle → blip → release
+/// journey (sweep of 0.25/0.5 with P 0.6/1.0 and base 0.7/0.85, 2026-12-01).
+const IAC_KI_PER_S: f64 = 0.25;
 /// An electronic throttle closes nearly to its stop (5 % of the base opening is left as the
 /// plate's leakage), and an idle actuator passes a few percent of the bore at most.
 const IAC_MIN: f64 = -0.95;
@@ -1679,8 +1695,9 @@ const IAC_MAX_AREA: f64 = 0.03;
 /// nearer 22 kPa and its volumetric efficiency near 0.6 (Heywood §7.6 for the part-load
 /// trend), 0.73 · 0.6 ≈ 0.45; eight presets idling on their trims took 0.37–0.51 (2026-11-06)
 /// — and the base sits a little over the most of them, as an idle screw is set, so the loop
-/// trims it down: ESTIMATE.
-const IDLE_AIR_SHARE: f64 = 0.55;
+/// trims it down: ESTIMATE. With the flame slowed by its residual as Rhodes & Keck measured,
+/// the presets settle on 0.43–0.67 (2026-12-01): 0.7.
+const IDLE_AIR_SHARE: f64 = 0.7;
 /// Spark path: idle timing sits this far retarded from the engine's advance, and the loop
 /// moves it by up to the reserve each way, degrees. All the retard there is: multiplied by a
 /// further low-speed share of the advance as well, the burn ended so late (1400 K and 1.3 bar at
@@ -1854,6 +1871,12 @@ fn burned_in_charge(cs: &CylinderState) -> f64 {
 /// The burned share of a trapped charge ([`burned_in_charge`] over the trapped mass). A big
 /// overlap pushes the chamber's gas into the intake at idle; drawn again, it dilutes the
 /// charge as much as a residual.
+/// The burned gas share of a charge of residual share `residual` whose fresh part carries the
+/// share `egr` of recycled exhaust.
+fn with_egr(residual: f64, egr: f64) -> f64 {
+    residual + egr * (1.0 - residual)
+}
+
 fn dilution_of(cs: &CylinderState) -> f64 {
     if cs.trapped_kg > 0.0 {
         burned_in_charge(cs) / cs.trapped_kg
@@ -2288,6 +2311,10 @@ pub struct Engine {
     vtec_engaged: bool,
     /// The cam phasers' advance now, crank degrees (intake, exhaust).
     cam_advance: (f64, f64),
+    /// Exhaust recycled into the fresh charge, a share of its mass: burned gas the flame meets
+    /// on top of the residual (Heywood 2e eq. 4.3). Only the tests set it, to compare the
+    /// flame's limits with an engine run on EGR (Heywood 2e Fig. 9.36).
+    egr_share: f64,
     /// Filtered d(rpm)/dt for the derivative action, rpm/s, and the rpm it was last taken at.
     iac_rate: f64,
     iac_last_rpm: f64,
@@ -2618,6 +2645,7 @@ impl Engine {
             iac_integral: 0.0,
             vtec_engaged: false,
             cam_advance: cams,
+            egr_share: 0.0,
             iac_rate: 0.0,
             idle_spark_deg: 0.0,
             diesel_fuel: 0.0,
@@ -2989,6 +3017,7 @@ impl Engine {
         );
         let wall_area = 2.0 * g.piston_area();
         let mean_piston_speed = mean_piston_speed(g.stroke_m, shaft_k * self.omega);
+        let egr = self.egr_share;
         match self.def.intake.model {
             IntakeModel::ZeroD => self.intake_net = None,
             IntakeModel::Fv => {
@@ -3399,7 +3428,7 @@ impl Engine {
                 cs.ref_t = cs.t_k;
                 cs.fresh_share = 1.0 - cs.comp.burned;
                 // the ECU reads the charge (speed, manifold, temperature) and times its spark
-                let dilution = dilution_of(cs);
+                let dilution = with_egr(dilution_of(cs), egr);
                 let ratio = flame_ratio(
                     &g,
                     mean_piston_speed,
@@ -3606,7 +3635,7 @@ impl Engine {
                 // (Hires eqs. 6–7). The flame the ECU timed (`cs.flame`) is the mean one. The
                 // mean A/F is the charge's own: the injection and what the port film gave back.
                 let (dilution, ref_p, ref_t, ref_v, bias) = (
-                    dilution_of(cs),
+                    with_egr(dilution_of(cs), egr),
                     cs.ref_p,
                     cs.ref_t,
                     cs.ref_v,
@@ -4878,6 +4907,13 @@ mod tests {
         // u′ × 1.175: the angles × 1.175^(−2/3) = 0.89807
         assert!((at((0.0, 0.0, 1.0)) / mean - 0.898_07).abs() < 1e-4);
         assert!(at((0.0, 0.0, -1.0)) > mean);
+    }
+
+    #[test]
+    fn recycled_exhaust_adds_to_the_residual() {
+        // 10 % residual, the fresh 90 % carrying 20 % EGR: 0.1 + 0.2·0.9 = 0.28 burned (hand)
+        assert!((with_egr(0.1, 0.2) - 0.28).abs() < 1e-12);
+        assert_eq!(with_egr(0.25, 0.0), 0.25);
     }
 
     #[test]
@@ -6485,12 +6521,12 @@ mod tests {
 
     #[test]
     fn without_its_own_idle_screw_the_bypass_opens_by_the_air_the_engine_swallows() {
-        // the inline-4's idle air scale is 0.0086787 (below); the base opens 0.55 of it:
-        // 0.55 · 0.0086787 = 0.0047733
+        // the inline-4's idle air scale is 0.0086787 (below); the base opens 0.7 of it:
+        // 0.7 · 0.0086787 = 0.0060751
         let mut d = EngineDef::inline4();
         d.idle_throttle = 0.0;
         let e = Engine::new(d.clone(), 800.0, 1);
-        assert_relative_eq!(e.idle_base(), 0.004_773_3, max_relative = 1e-4);
+        assert_relative_eq!(e.idle_base(), 0.006_075_1, max_relative = 1e-4);
         // an idle screw set by hand stays
         d.idle_throttle = 0.018;
         assert_eq!(Engine::new(d, 800.0, 1).idle_base(), 0.018);
@@ -6554,9 +6590,9 @@ mod tests {
         let mut e = idling_at(780.0, 0.0, -400.0, -8.0);
         e.idle_control(dt, &Controls::default());
         assert_relative_eq!(e.iac_rate, -397.333, max_relative = 1e-5);
-        // integral 0.5 · 0.025 · 1e-3 = 1.25e-5; air = scale · (1.25e-5 + 0.6 · 0.025)
-        assert_relative_eq!(e.iac_integral, 1.25e-5, max_relative = 1e-9);
-        assert_relative_eq!(e.iac, scale * 1.50125e-2, max_relative = 1e-4);
+        // integral 0.25 · 0.025 · 1e-3 = 6.25e-6; air = scale · (6.25e-6 + 1.3 · 0.025)
+        assert_relative_eq!(e.iac_integral, 6.25e-6, max_relative = 1e-9);
+        assert_relative_eq!(e.iac, scale * 3.250_625e-2, max_relative = 1e-4);
         // spark: 80 · 0.025 + 10 · 397.33/800 = 6.9667 from the −15° reserve → −8.0333°
         assert_relative_eq!(e.idle_spark_deg, -8.0333, max_relative = 1e-4);
         // a new speed reading: 700 → 720 rpm in 1 ms is 20 000 rpm/s, filtered by 1/150
@@ -9026,6 +9062,69 @@ mod tests {
         }
     }
 
+    /// Net imep of each cycle of every cylinder, Pa: the inline-4 held at 1400 rpm on
+    /// `throttle` with the share `egr` of recycled exhaust in its fresh charge, after 1.5 s.
+    fn cycle_imeps_on_egr(egr: f64, throttle: f64, secs: f64) -> Vec<f64> {
+        const STEP: f64 = 1.0 / 96_000.0;
+        let d = EngineDef::inline4();
+        let g = d.geometry;
+        let mut e = Engine::new(d, 1400.0, 1);
+        e.egr_share = egr;
+        let c = Controls {
+            throttle,
+            hold_rpm: Some(1400.0),
+            ..Controls::default()
+        };
+        for _ in 0..(1.5 / STEP) as usize {
+            e.step(STEP, &c);
+        }
+        let vd = g.piston_area() * 2.0 * g.crank_radius();
+        let n = e.cylinders();
+        let vol =
+            |e: &Engine, i: usize| g.clearance_volume() + g.piston_area() * e.cylinder(i).piston_m;
+        let mut last: Vec<(f64, f64)> = (0..n)
+            .map(|i| (vol(&e, i), e.cylinder(i).cycle_deg))
+            .collect();
+        let mut w = vec![0.0; n];
+        let mut out = Vec::new();
+        for _ in 0..(secs / STEP) as usize {
+            e.step(STEP, &c);
+            for i in 0..n {
+                let (v, deg) = (vol(&e, i), e.cylinder(i).cycle_deg);
+                w[i] += e.cylinder(i).pressure_pa * (v - last[i].0);
+                if deg < last[i].1 - 360.0 {
+                    out.push(w[i] / vd);
+                    w[i] = 0.0;
+                }
+                last[i] = (v, deg);
+            }
+        }
+        // the first cycle of each cylinder is partial
+        out.into_iter().skip(n).collect()
+    }
+
+    #[test]
+    fn burned_gas_spreads_the_imep_as_much_as_in_an_engine_run_on_egr() {
+        // Heywood 2e Fig. 9.36b (1400 rpm, φ 1, MBT, imep 324 kPa): COV of imep ≈ 9 % at 20 %
+        // EGR, ≈ 19 % at 28 %, where ≈ 2 % of the cycles misfire. The throttles hold the
+        // model's imep at 325–333 kPa there (2026-12-01).
+        let stats = |x: &[f64]| {
+            let m = x.iter().sum::<f64>() / x.len() as f64;
+            let sd = (x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+            let misfires = x.iter().filter(|&&v| v < 0.0).count() as f64 / x.len() as f64;
+            (sd / m, misfires)
+        };
+        let (cov20, _) = stats(&cycle_imeps_on_egr(0.20, 0.103, 4.0));
+        let (cov28, mis28) = stats(&cycle_imeps_on_egr(0.28, 0.110, 4.0));
+        assert!(cov20 < 0.12, "COV {:.1} % at 20 % EGR", 100.0 * cov20);
+        assert!(
+            (0.12..0.30).contains(&cov28),
+            "COV {:.1} % at 28 % EGR",
+            100.0 * cov28
+        );
+        assert!(mis28 < 0.05, "{:.1} % misfires at 28 % EGR", 100.0 * mis28);
+    }
+
     #[test]
     fn a_mixture_whose_flame_cannot_propagate_misfires() {
         // Metghalchi–Keck's S_L0 = 0.2758 − 0.7834(φ − 1.13)² falls to zero at φ = 0.537 and
@@ -9036,6 +9135,11 @@ mod tests {
         assert!(at(0.6).is_finite());
         assert!(!at(0.5).is_finite(), "{}", at(0.5));
         assert!(!at(1.8).is_finite(), "{}", at(1.8));
+        // and so does a stoichiometric charge too diluted by burned gas: the flame's speed
+        // ([`laminar_flame_speed`]) is gone at 0.48 by moles, 0.466 by mass (hand)
+        let diluted = |f: f64| flame_ratio(&g, 15.0, (1e5, 350.0), 1.0, 4e-4, (1.0, f));
+        assert!(diluted(0.45).is_finite());
+        assert!(!diluted(0.47).is_finite(), "{}", diluted(0.47));
     }
 
     #[test]
