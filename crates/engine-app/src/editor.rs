@@ -112,10 +112,12 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                             length_m,
                             diameter_m,
                             cells_per_in2,
+                            cone_length_m,
                             ..
                         } => {
                             mm(ui, length_m, 30.0..=400.0, "length");
                             mm(ui, diameter_m, 40.0..=250.0, "Ø");
+                            mm(ui, cone_length_m, 0.0..=150.0, "cones (0 = a step)");
                             ui.add(
                                 slider(cells_per_in2, 100.0..=1200.0)
                                     .step_by(50.0)
@@ -191,6 +193,7 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                         diameter_m: 2.2 * bore,
                         cells_per_in2: 400.0,
                         wall_m: 0.000_165,
+                        cone_length_m: engine_core::exhaust::cone_length(bore, 2.2 * bore),
                     });
                 }
                 if ui.button("Add resonator").clicked() {

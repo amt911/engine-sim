@@ -72,6 +72,7 @@ engine:
       diameter_m: 0.1961
       cells_per_in2: 400.0
       wall_m: 0.000165
+      cone_length_m: 0.0871
     - kind: pipe
       length_m: 1.0
       diameter_m: 0.06
@@ -94,6 +95,7 @@ engine:
       length_m: 0.3
       diameter_m: 0.06
     merge: null
+    branch_bypass: null
     steepening: true
     gas_temperature: false
   intake:

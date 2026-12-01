@@ -80,6 +80,7 @@ engine:
       diameter_m: 0.1737
       cells_per_in2: 400.0
       wall_m: 0.000165
+      cone_length_m: 0.0696
     - kind: pipe
       length_m: 0.2
       diameter_m: 0.065
@@ -108,6 +109,7 @@ engine:
       length_m: 0.3
       diameter_m: 0.065
     merge: null
+    branch_bypass: null
     steepening: true
     gas_temperature: false
   intake:
@@ -153,7 +155,6 @@ engine:
     compressor_whine: 1.0
     rolling: 0.0
     reverb: 0.0
-    room: null
     leveling: 0.0
     listener_distance_m: 3.0
     listener_angle_deg: 30.0

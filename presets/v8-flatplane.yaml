@@ -88,6 +88,7 @@ engine:
       diameter_m: 0.1484
       cells_per_in2: 400.0
       wall_m: 0.000165
+      cone_length_m: 0.0534
     - kind: pipe
       length_m: 0.5
       diameter_m: 0.065

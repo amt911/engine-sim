@@ -3125,6 +3125,10 @@ impl Engine {
                         )
                         .with_scheme(self.fidelity.pipe_scheme),
                     );
+                    if let Some(f) = &mut self.fv {
+                        // the paths' expansions hiss where the FV's pulses run
+                        f.set_duct_flow(self.def.sound.duct_flow);
+                    }
                 }
                 if self.def.sound.valve_jet <= 0.0 && self.def.sound.duct_flow <= 0.0 {
                     self.jet_net = None;
@@ -3139,6 +3143,8 @@ impl Engine {
                     if let Some(n) = &mut self.jet_net {
                         n.set_duct_flow(self.def.sound.duct_flow);
                         n.set_duct_exit(false);
+                        // the FV exhaust carries the paths' own (`ExhaustFv::set_duct_flow`)
+                        n.set_path_noise_elsewhere(true);
                     }
                     self.jet_flows = vec![0.0; self.cyl.len()];
                 }
@@ -5061,6 +5067,20 @@ mod tests {
             .iter()
             .fold((0.0f64, 0.0f64), |(l, h), &v| (l.min(v), h.max(v)));
         assert_eq!((lo, hi), (-0.024, 0.030));
+    }
+
+    #[test]
+    fn with_fv_pipes_the_paths_flow_noise_rides_the_fv_exhaust() {
+        // the expansions inside the designed path hiss in the FV exhaust's own duct, at the
+        // engine's mix; the jet net keeps only the collectors' and exits' sites
+        let mut e = Engine::new(EngineDef::flatplane_v8(), 3000.0, 1);
+        run(&mut e, 0.01, &Controls::default());
+        let mix = e.def.sound.duct_flow;
+        assert!(mix > 0.0);
+        assert_eq!(e.fv.as_ref().expect("FV exhaust").duct_flow_gain(), mix);
+        let jet = e.jet_net.as_ref().expect("jet net");
+        assert!(jet.path_noise_elsewhere());
+        assert_eq!(jet.duct_flow_gain(), mix);
     }
 
     #[test]

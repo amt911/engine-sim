@@ -71,6 +71,8 @@ pub struct ExhaustFv {
     /// The exhaust's area expansions ([`crate::exhaust::expansion_sites`]), for
     /// [`ExhaustFv::site_flows`].
     sites: Vec<crate::exhaust::ExpansionSite>,
+    /// The flow noise of the expansions inside the designed paths ([`ExhaustFv::set_duct_flow`]).
+    duct_flow: crate::exhaust::DuctFlow,
 }
 
 /// The node at a collector's far end between the FV collector (its last cell `inner`, area
@@ -421,6 +423,7 @@ impl ExhaustFv {
             tails: vec![0.0; def.groups(cylinders).len()],
             vented: 0.0,
             sites: crate::exhaust::expansion_sites(def, cylinders),
+            duct_flow: crate::exhaust::DuctFlow::new(def, cylinders),
             shared,
             merge_scratch: Default::default(),
         }
@@ -531,8 +534,14 @@ impl ExhaustFv {
         let dt = self.dt;
         match &mut self.shared {
             None => {
-                for (b, tail) in self.branches.iter_mut().zip(self.tails.iter_mut()) {
+                for (k, (b, tail)) in self
+                    .branches
+                    .iter_mut()
+                    .zip(self.tails.iter_mut())
+                    .enumerate()
+                {
                     let sent = b.through_turbine(between(b.sent, f));
+                    self.duct_flow.inject_path(Some(k), &mut b.duct, dt);
                     let arriving = b.duct.at_far();
                     let (reflected, out) = match &mut b.valved {
                         None => b.end.process(arriving),
@@ -555,21 +564,40 @@ impl ExhaustFv {
                     outgoing,
                 );
                 let n = self.branches.len();
+                sh.inject_path_noise(&mut self.duct_flow, dt);
                 radiated = sh.radiate(outgoing[n], 0.0, self.dt);
                 let share = radiated / n.max(1) as f64;
-                for ((b, tail), back) in self
+                for (k, ((b, tail), back)) in self
                     .branches
                     .iter_mut()
                     .zip(self.tails.iter_mut())
                     .zip(outgoing.iter())
+                    .enumerate()
                 {
                     let sent = b.through_turbine(between(b.sent, f));
+                    self.duct_flow.inject_path(Some(k), &mut b.duct, dt);
                     b.duct.send(sent, crate::exhaust::clamp_wave(*back));
                     *tail = share;
                 }
             }
         }
         radiated
+    }
+
+    /// The flow noise of the expansions inside the designed paths at a mix `gain` (0: off, the
+    /// exhaust exactly as without it; [`crate::jet_noise::DuctJet`]). It enters the paths' own
+    /// waveguides, where the pulses run: their steepened lines carry it at their own speed, so
+    /// the delays it rings with between the path's reflectors move with the cycle as in the
+    /// waveguide exhaust's. A linear copy of the path rang it at fixed delays: a comb (2.00 ms
+    /// over the flat-plane V8's 0.5 m from catalyst to rear box, 21 dB over the cepstrum's
+    /// median). The collectors' and exits' sites stay with the jet net.
+    pub fn set_duct_flow(&mut self, gain: f64) {
+        self.duct_flow.set_gain(gain);
+    }
+
+    /// The paths' flow noise mix ([`ExhaustFv::set_duct_flow`]).
+    pub fn duct_flow_gain(&self) -> f64 {
+        self.duct_flow.gain()
     }
 
     /// A turbine follows each collector, its inlet's pressure rising with the flow at `dp_dm` Pa
@@ -1142,6 +1170,35 @@ mod tests {
             (shut - open - 345.6).abs() < 8.0,
             "shut {shut}, open {open}"
         );
+    }
+
+    #[test]
+    fn the_flow_noise_inside_the_path_rides_the_fv_exhausts_own_duct() {
+        // the can's expansion hisses in the designed path the FV's pulses run through (its own
+        // waveguide duct), so the noise rides them; off, the FV exactly as before. Through the
+        // FV cells upstream it moves the whole exhaust a little, so no superposition to read
+        // the hiss back from
+        let def = ExhaustDef {
+            model: ExhaustModel::Fv,
+            ..crate::exhaust::tests::can_line()
+        };
+        let run = |gain: Option<f64>| {
+            let mut net = ExhaustFv::new(&def, 1, DT);
+            if let Some(g) = gain {
+                net.set_duct_flow(g);
+            }
+            (0..(0.3 / DT) as usize)
+                .map(|_| {
+                    net.add_valve_flow(0, 0.03 * DT, 1004.5 * 900.0);
+                    net.step()
+                })
+                .collect::<Vec<f64>>()
+        };
+        let hash = |x: &[f64]| x.iter().fold(0u64, |h, v| h.rotate_left(5) ^ v.to_bits());
+        let (plain, off, on) = (run(None), run(Some(0.0)), run(Some(1.0)));
+        assert_eq!(hash(&off), hash(&plain));
+        // on, the can's hiss enters the path (its level is the duct law's: `jet_noise`)
+        assert_ne!(hash(&on), hash(&off));
     }
 
     #[test]
