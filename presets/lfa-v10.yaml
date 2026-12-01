@@ -196,12 +196,14 @@ engine:
             diameter_m: 0.06
         baffle_open_area: 0.03
         open_rpm: 3000.0
+        open_throttle: 0.0
         travel_s: 0.3
         valve_clearance_m: 0.0005
         shell_thickness_m: 0.001
         shell_density_kg_m3: 4510.0
         shell_area_m2: 0.1382300767579509
         shell_resonance_hz: 7420.0
+    branch_bypass: null
     steepening: true
     gas_temperature: true
   intake:

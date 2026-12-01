@@ -59,7 +59,15 @@ engine:
     collector_length_m: 0.3
     collector_diameter_m: 0.065
     collector_extra_length_m: []
-    primary_length_deviation_m: []
+    primary_length_deviation_m:
+    - 0.016
+    - -0.024
+    - 0.006
+    - 0.03
+    - -0.012
+    - -0.018
+    - 0.022
+    - -0.004
     tail_length_m: 1.3
     tail_diameter_m: 0.065
     tail_outlets: 1
@@ -103,6 +111,7 @@ engine:
       outlets: []
       baffle_open_area: 1.0
       open_rpm: 3000.0
+      open_throttle: 0.5
       travel_s: 0.3
       valve_clearance_m: 0.0005
       shell_thickness_m: 0.0

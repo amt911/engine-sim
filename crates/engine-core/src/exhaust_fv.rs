@@ -599,6 +599,16 @@ impl ExhaustFv {
         }
     }
 
+    /// The pedal, 0–1, that bypass valves with an `open_throttle` also follow.
+    pub fn set_throttle(&mut self, throttle: f64) {
+        if let Some(sh) = &mut self.shared {
+            sh.set_throttle(throttle);
+        }
+        for v in self.branches.iter_mut().filter_map(|b| b.valved.as_mut()) {
+            v.set_throttle(throttle);
+        }
+    }
+
     /// A bypass valve's opening fraction (0 shut … 1 open), if the exhaust has one (the banks'
     /// valves follow the same speed: the first one's).
     pub fn bypass_opening(&self) -> Option<f64> {

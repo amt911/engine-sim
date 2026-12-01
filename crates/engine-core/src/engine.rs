@@ -1141,6 +1141,8 @@ impl EngineDef {
                         // perforated baffle's open area
                         baffle_open_area: 0.03,
                         open_rpm: 3000.0,
+                        // on speed alone
+                        open_throttle: 0.0,
                         // a vacuum diaphragm actuator: ESTIMATE
                         travel_s: 0.3,
                         // a butterfly's running clearance round its 85 mm disc
@@ -1267,7 +1269,14 @@ impl EngineDef {
                 collector_length_m: 0.3,
                 collector_diameter_m: 0.065,
                 collector_extra_length_m: Vec::new(),
-                primary_length_deviation_m: Vec::new(),
+                // the equal-length primaries as built: the LFA's ±3 cm (σ 1.8 cm), an ESTIMATE,
+                // no 458 drawing in hand. Identical ones return the flow noise of the catalyst's
+                // inlet off their four valve ends together: a 1.50 ms echo, 26.5 dB over the
+                // cepstrum's median held at 6600 rpm against 16.7 with these (and 13–20 in the
+                // build approved by ear)
+                primary_length_deviation_m: vec![
+                    0.016, -0.024, 0.006, 0.030, -0.012, -0.018, 0.022, -0.004,
+                ],
                 tail_length_m: 1.3,
                 tail_diameter_m: 0.065,
                 tail_outlets: 1,
@@ -1299,8 +1308,9 @@ impl EngineDef {
         }
         .with_mid_engine_exhaust()
         // the 458's separate right and left rear silencers, each bypassed by its own valve from
-        // about 3000 rpm (owners on FerrariChat; about 2500 in Race mode)
-        .with_valved_rear_box(3000.0)
+        // about 3000 rpm under heavy throttle, shut again on a lift (owners on FerrariChat; about
+        // 2500 in Race mode); half the pedal is an ESTIMATE of "heavy"
+        .with_valved_rear_box(3000.0, 0.5)
     }
 
     /// Cross-plane V8 after the GM LS3 (C6 Corvette): 6,162 cc from 103.25 × 92 mm, 10.7:1,
@@ -1454,12 +1464,13 @@ impl EngineDef {
         self
     }
 
-    /// Each branch's rear silencer behind its own bypass valve, opening above `open_rpm`: the
+    /// Each branch's rear silencer behind its own bypass valve, opening above `open_rpm` with the
+    /// pedal at `open_throttle` or over: the
     /// last silencer and the tail pipe of the path ([`crate::exhaust::road_exhaust`]) become the
     /// valve's closed path and tips, a straight pipe of the silencer's length and the tail's
     /// bore its open path ([`crate::exhaust::ExhaustDef::branch_bypass`]). A path that does not
     /// end in a silencer and a pipe keeps no valve.
-    fn with_valved_rear_box(mut self, open_rpm: f64) -> Self {
+    fn with_valved_rear_box(mut self, open_rpm: f64, open_throttle: f64) -> Self {
         use crate::exhaust::{Bypass, Segment};
         let path = &mut self.exhaust.after_collector;
         let n = path.len();
@@ -1477,6 +1488,7 @@ impl EngineDef {
                 }],
                 tips,
                 open_rpm,
+                open_throttle,
                 ..Bypass::default()
             });
         }
@@ -3743,12 +3755,14 @@ impl Engine {
             (_, Some(fv), _) => {
                 fv.set_outflow_mach(&self.tail_mach);
                 fv.set_engine_speed(rpm);
+                fv.set_throttle(c.throttle);
                 fv.set_turbine_resistance(turbine_dp_dm);
                 fv.step();
                 if let Some(j) = &mut self.jet_net {
                     j.prepare(&self.tail_mach, None);
                     // its valves follow the engine as the FV's do
                     j.set_engine_speed(rpm);
+                    j.set_throttle(c.throttle);
                     // the duct flow noise rides the jet net on the FV gas's own flow
                     fv.site_flows(&mut self.site_flows);
                     j.set_site_flows(&self.site_flows);
@@ -3769,6 +3783,7 @@ impl Engine {
                     rpm,
                     upstream_pa,
                     turbine_dp_dm,
+                    throttle: c.throttle,
                 });
                 if due {
                     net.set_port_temperature(&self.cyl_port_k);
@@ -3794,6 +3809,7 @@ impl Engine {
                     r.stage.mean.push(rpm);
                     r.stage.mean.push(upstream_pa);
                     r.stage.mean.push(turbine_dp_dm);
+                    r.stage.mean.push(c.throttle);
                     r.probe.set_mean_pressure(upstream_pa);
                     r.probe.set_mean_flow(&self.cyl_mean_flow);
                 }
@@ -5006,7 +5022,7 @@ mod tests {
         let road = crate::exhaust::road_exhaust(1e-3, 0.05);
         let mut d = EngineDef::inline4();
         d.exhaust.after_collector = road.clone();
-        let d = d.with_valved_rear_box(3000.0);
+        let d = d.with_valved_rear_box(3000.0, 0.5);
         // the path stops before the rear box (0.45 m, the rule's last silencer); the box is the
         // closed path, a straight pipe its length the open one, the tail pipe the tips
         let n = road.len();
@@ -5015,22 +5031,36 @@ mod tests {
         assert_eq!(b.closed, vec![road[n - 2].clone()]);
         assert_eq!(b.open, vec![pipe(0.45)]);
         assert_eq!(b.tips, vec![road[n - 1].clone()]);
-        assert_eq!(b.open_rpm, 3000.0);
+        assert_eq!((b.open_rpm, b.open_throttle), (3000.0, 0.5));
     }
 
     #[test]
     fn the_flatplanes_rear_boxes_open_from_3000_rpm() {
         // 458 Italia owners hear the valves engage at about 3000 rpm (FerrariChat, "458 - Can
         // someone explain the stock 458 Valve operation"; Race mode about 2500)
+        // and only under heavy throttle, shutting again on a lift ("valves that stay open until
+        // you lift off the throttle"): half the pedal, an ESTIMATE of "heavy"
         let d = EngineDef::flatplane_v8();
         assert!(d.exhaust.merge.is_none());
-        assert_eq!(d.exhaust.bank_bypass().map(|b| b.open_rpm), Some(3000.0));
+        assert_eq!(
+            d.exhaust
+                .bank_bypass()
+                .map(|b| (b.open_rpm, b.open_throttle)),
+            Some((3000.0, 0.5))
+        );
         // a mid-engined car's exhaust, each bank's rear box behind its valve, on FV pipes
         let path = crate::exhaust::mid_engine_exhaust(d.displacement_m3() / 2.0, 0.065);
         assert_eq!(d.exhaust.after_collector, path[..3]);
         let b = d.exhaust.bank_bypass().unwrap();
         assert_eq!((&b.closed[..], &b.tips[..]), (&path[3..4], &path[4..]));
         assert_eq!(d.exhaust.model, ExhaustModel::Fv);
+        // its eight primaries as built, not identical: ±3 cm, the LFA's spread
+        let dev = &d.exhaust.primary_length_deviation_m;
+        assert_eq!(dev.len(), 8);
+        let (lo, hi) = dev
+            .iter()
+            .fold((0.0f64, 0.0f64), |(l, h), &v| (l.min(v), h.max(v)));
+        assert_eq!((lo, hi), (-0.024, 0.030));
     }
 
     #[test]
@@ -5046,9 +5076,17 @@ mod tests {
             ..Controls::default()
         };
         run(&mut e, 0.5, &c);
-        let fv = e.fv.as_ref().expect("FV exhaust").bypass_opening();
-        let jet = e.jet_net.as_ref().expect("jet net").bypass_opening();
-        assert_eq!((fv, jet), (Some(1.0), Some(1.0)));
+        let opening = |e: &Engine| {
+            (
+                e.fv.as_ref().expect("FV exhaust").bypass_opening(),
+                e.jet_net.as_ref().expect("jet net").bypass_opening(),
+            )
+        };
+        assert_eq!(opening(&e), (Some(1.0), Some(1.0)));
+        // off the pedal at the same speed both shut again (the 458's valves close on a lift)
+        let off = Controls { throttle: 0.0, ..c };
+        run(&mut e, 0.5, &off);
+        assert_eq!(opening(&e), (Some(0.0), Some(0.0)));
     }
 
     #[test]

@@ -173,6 +173,9 @@ pub struct Bypass {
     pub baffle_open_area: f64,
     /// Engine speed the valve opens above, rpm.
     pub open_rpm: f64,
+    /// Pedal (0–1) the valve also waits for past `open_rpm`, shutting again below it: an ECU
+    /// that opens on load as well as speed (0: speed alone, the LFA's).
+    pub open_throttle: f64,
     /// Valve travel, closed to open, s.
     pub travel_s: f64,
     /// Radial clearance round the valve's disc, m: a butterfly keeps a gap for its thermal
@@ -201,6 +204,7 @@ impl Default for Bypass {
             outlets: Vec::new(),
             baffle_open_area: 1.0,
             open_rpm: 3000.0,
+            open_throttle: 0.0,
             travel_s: 0.3,
             valve_clearance_m: BUTTERFLY_CLEARANCE_M,
             shell_thickness_m: 0.0,
@@ -302,10 +306,12 @@ impl Valved {
             scratch: std::array::from_fn(|_| vec![0.0; b.outlets.len() + 1]),
             baffle: b.baffle_open_area,
             open_rpm: b.open_rpm,
+            open_throttle: b.open_throttle,
+            rpm: 0.0,
+            throttle: 0.0,
             travel_s: b.travel_s,
             leak: valve_leak_share(b.valve_clearance_m, exit_diameter(&b.open)),
             x: 0.0,
-            opening: false,
             shell: Shell::new(
                 b.shell_thickness_m,
                 b.shell_density_kg_m3,
@@ -323,7 +329,17 @@ impl Valved {
 
     /// The engine speed, rpm: the valve opens above its `open_rpm`.
     pub(crate) fn set_engine_speed(&mut self, rpm: f64) {
-        self.opening = rpm > self.open_rpm;
+        self.rpm = rpm;
+    }
+
+    /// The pedal, 0–1: past its speed the valve opens at `open_throttle` and over.
+    pub(crate) fn set_throttle(&mut self, throttle: f64) {
+        self.throttle = throttle;
+    }
+
+    /// Whether the valve is moving open (else shut).
+    fn opening_now(&self) -> bool {
+        self.rpm > self.open_rpm && self.throttle >= self.open_throttle
     }
 
     /// `total` kg/s through the silencer: the open path takes it in proportion to its opening
@@ -403,7 +419,7 @@ impl Valved {
         } else {
             1.0
         };
-        self.x = if self.opening {
+        self.x = if self.opening_now() {
             (self.x + rate).min(1.0)
         } else {
             (self.x - rate).max(0.0)
@@ -1641,6 +1657,13 @@ impl Shared {
         }
     }
 
+    /// The pedal, 0–1, that a bypass valve with an `open_throttle` also follows.
+    pub(crate) fn set_throttle(&mut self, throttle: f64) {
+        if let Some(v) = &mut self.valved {
+            v.set_throttle(throttle);
+        }
+    }
+
     /// A bypass valve's opening fraction (0 shut … 1 open), if there is one.
     pub(crate) fn bypass_opening(&self) -> Option<f64> {
         self.valved.as_ref().map(|v| v.x)
@@ -1695,13 +1718,16 @@ pub(crate) struct Valved {
     /// [`Bypass::baffle_open_area`].
     baffle: f64,
     open_rpm: f64,
+    /// [`Bypass::open_throttle`].
+    open_throttle: f64,
+    /// The engine speed, rpm, and the pedal the valve last heard.
+    rpm: f64,
+    throttle: f64,
     travel_s: f64,
     /// [`Bypass::valve_clearance_m`].
     leak: f64,
     /// Opening fraction, 0 shut … 1 open.
     x: f64,
-    /// Whether the engine is above `open_rpm` (the valve's target).
-    opening: bool,
     /// [`Bypass::shell_thickness_m`]: the inlet chamber's wall.
     shell: Shell,
 }
@@ -1719,7 +1745,8 @@ pub struct BlockIn {
     pub steps: usize,
     pub flows: Vec<f64>,
     pub mach: Vec<f64>,
-    /// Per step: the mean flows follow in `mean` (cylinders, then tails, then the engine speed).
+    /// Per step: the mean flows follow in `mean` (cylinders, then tails, then the engine speed,
+    /// the upstream pressure, the turbine's resistance and the pedal).
     pub has_mean: Vec<bool>,
     pub mean: Vec<f64>,
 }
@@ -1743,6 +1770,8 @@ pub struct NetMeans<'a> {
     pub cylinders: &'a [f64],
     pub branches: &'a [f64],
     pub rpm: f64,
+    /// The pedal, 0–1 ([`Bypass::open_throttle`]).
+    pub throttle: f64,
     pub upstream_pa: f64,
     pub turbine_dp_dm: f64,
 }
@@ -2183,6 +2212,7 @@ impl ExhaustNet {
             self.set_turbine_resistance(m.turbine_dp_dm);
             self.set_mean_flow(m.cylinders, m.branches);
             self.set_engine_speed(m.rpm);
+            self.set_throttle(m.throttle);
         }
     }
 
@@ -2193,6 +2223,16 @@ impl ExhaustNet {
         }
         for v in self.branches.iter_mut().filter_map(|b| b.valved.as_mut()) {
             v.set_engine_speed(rpm);
+        }
+    }
+
+    /// The pedal, 0–1, that bypass valves with an `open_throttle` also follow.
+    pub fn set_throttle(&mut self, throttle: f64) {
+        if let Some(sh) = &mut self.shared {
+            sh.set_throttle(throttle);
+        }
+        for v in self.branches.iter_mut().filter_map(|b| b.valved.as_mut()) {
+            v.set_throttle(throttle);
         }
     }
 
@@ -2246,13 +2286,14 @@ impl ExhaustNet {
         for s in 0..input.steps {
             let mean = if input.has_mean[s] {
                 let (cyl, rest) = input.mean[mean_at..].split_at(n);
-                mean_at += n + m + 3;
+                mean_at += n + m + 4;
                 Some(NetMeans {
                     cylinders: cyl,
                     branches: &rest[..m],
                     rpm: rest[m],
                     upstream_pa: rest[m + 1],
                     turbine_dp_dm: rest[m + 2],
+                    throttle: rest[m + 3],
                 })
             } else {
                 None
@@ -2912,16 +2953,25 @@ mod tests {
     #[test]
     fn a_block_reads_each_steps_means_where_the_engine_packed_them() {
         // Three steps, the first and the last carrying means (cylinders, branches, rpm, the
-        // turbine's inlet pressure and slope packed one after another): the block must give the
-        // same as handing them over step by step, bit for bit
-        let def = ExhaustDef::default();
+        // turbine's inlet pressure and slope, the pedal packed one after another): the block
+        // must give the same as handing them over step by step, bit for bit. Each bank's valve
+        // waits for half the pedal: at the last step's 3000 rpm and 0.2 of it, still shut
+        let def = ExhaustDef {
+            collectors: vec![vec![1, 2], vec![3, 4]],
+            branch_bypass: Some(Bypass {
+                open_rpm: 2000.0,
+                open_throttle: 0.5,
+                ..valved_bank_lines().branch_bypass.unwrap()
+            }),
+            ..ExhaustDef::default()
+        };
         let dt = 1.0 / 48_000.0;
         let mut direct = ExhaustNet::new(&def, 4, dt);
         let mut blocked = direct.clone();
         let (n, m) = (direct.primaries.len(), direct.tails.len());
         let means = [
-            (vec![0.010; n], vec![0.040; m], 900.0, 1.2e5, 0.0),
-            (vec![0.030; n], vec![0.120; m], 3000.0, 1.8e5, 800.0),
+            (vec![0.010; n], vec![0.040; m], 900.0, 1.2e5, 0.0, 0.9),
+            (vec![0.030; n], vec![0.120; m], 3000.0, 1.8e5, 800.0, 0.2),
         ];
         let mut input = BlockIn {
             steps: 3,
@@ -2935,10 +2985,10 @@ mod tests {
             let carry = s != 1;
             input.has_mean.push(carry);
             if carry {
-                let (c, b, rpm, up, dp) = &means[s / 2];
+                let (c, b, rpm, up, dp, th) = &means[s / 2];
                 input.mean.extend_from_slice(c);
                 input.mean.extend_from_slice(b);
-                input.mean.extend_from_slice(&[*rpm, *up, *dp]);
+                input.mean.extend_from_slice(&[*rpm, *up, *dp, *th]);
             }
         }
         let mut out = BlockOut::default();
@@ -2946,13 +2996,14 @@ mod tests {
         let mut tails = Vec::new();
         for s in 0..3 {
             let mean = (s != 1).then(|| {
-                let (c, b, rpm, up, dp) = &means[s / 2];
+                let (c, b, rpm, up, dp, th) = &means[s / 2];
                 NetMeans {
                     cylinders: c,
                     branches: b,
                     rpm: *rpm,
                     upstream_pa: *up,
                     turbine_dp_dm: *dp,
+                    throttle: *th,
                 }
             });
             direct.prepare(&input.mach[s * m..(s + 1) * m], mean);
@@ -2964,6 +3015,7 @@ mod tests {
         assert_eq!(blocked.mean_flows, direct.mean_flows);
         assert_eq!(blocked.mean_flows.0, means[1].0);
         assert!(blocked.branches.iter().all(|b| b.turbine.is_some()));
+        assert_eq!(blocked.bypass_opening(), Some(0.0));
     }
 
     #[test]
@@ -3489,6 +3541,34 @@ mod tests {
             ..valved_bank_lines()
         };
         assert_eq!(ExhaustNet::new(&merged, 2, dt).bypass_opening(), None);
+    }
+
+    #[test]
+    fn a_valve_with_a_throttle_bound_opens_only_under_load() {
+        // past its speed the valve still waits for the pedal over `open_throttle`, and shuts
+        // again when the foot comes off (0.3 s of travel each way)
+        let dt = 1.0 / 48_000.0;
+        let mut d = valved_bank_lines();
+        d.branch_bypass.as_mut().unwrap().open_throttle = 0.5;
+        let mut net = ExhaustNet::new(&d, 2, dt);
+        let run = |net: &mut ExhaustNet| {
+            for _ in 0..(0.4 / dt) as usize {
+                net.step(&[0.0, 0.0]);
+            }
+        };
+        net.set_engine_speed(5000.0);
+        net.set_throttle(0.3);
+        run(&mut net);
+        assert_eq!(net.bypass_opening(), Some(0.0));
+        net.set_throttle(0.8);
+        run(&mut net);
+        assert_eq!(net.bypass_opening(), Some(1.0));
+        net.set_throttle(0.0);
+        run(&mut net);
+        assert_eq!(net.bypass_opening(), Some(0.0));
+        // a bypass written before the bound was a field opens on speed alone
+        let old: Bypass = serde_yaml_ng::from_str("open_rpm: 3000.0\n").unwrap();
+        assert_eq!(old.open_throttle, 0.0);
     }
 
     #[test]
