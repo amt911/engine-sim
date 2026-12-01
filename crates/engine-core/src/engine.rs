@@ -4910,6 +4910,39 @@ mod tests {
     }
 
     #[test]
+    fn an_h_pipe_splits_the_pipe_behind_the_catalyst() {
+        use crate::exhaust::Segment;
+        let pipe = |length_m: f64| Segment::Pipe {
+            length_m,
+            diameter_m: 0.05,
+        };
+        let piped = |after_cat: f64| {
+            let mut d = EngineDef::inline4();
+            let cat = crate::exhaust::close_coupled_catalyst(1e-3, 0.05);
+            d.exhaust.after_collector = vec![cat.clone(), pipe(after_cat)];
+            (cat, d.with_h_pipe().exhaust.after_collector)
+        };
+        let tube = Segment::Crossover {
+            length_m: 0.3,
+            diameter_m: 0.05,
+        };
+        // 0.2 m behind the bricks on a 1 m pipe: 0.2, the tube, 0.8
+        let (cat, path) = piped(1.0);
+        assert_eq!(path, vec![cat, pipe(0.2), tube.clone(), pipe(0.8)]);
+        // on a 0.3 m pipe the tee sits halfway: 0.15, the tube, 0.15
+        let (cat, path) = piped(0.3);
+        assert_eq!(path.len(), 4);
+        assert_eq!(path[0], cat);
+        assert_eq!(path[2], tube);
+        for k in [1, 3] {
+            let Segment::Pipe { length_m, .. } = path[k] else {
+                panic!("{:?}", path[k]);
+            };
+            assert!((length_m - 0.15).abs() < 1e-12, "{length_m}");
+        }
+    }
+
+    #[test]
     fn recycled_exhaust_adds_to_the_residual() {
         // 10 % residual, the fresh 90 % carrying 20 % EGR: 0.1 + 0.2·0.9 = 0.28 burned (hand)
         assert!((with_egr(0.1, 0.2) - 0.28).abs() < 1e-12);
