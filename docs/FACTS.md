@@ -993,3 +993,28 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
 - **vw-sdi's wind regress is relative (2026-12-02)**: its 2–8 kHz level is the same as main's to
   0.1 dB at every held speed; the rear chamber takes 1–2 dB of the total at 2400–3800 rpm, so the
   residual reads higher against it.
+- **Yasuda's production silencer by 3D modes (2026-12-02, `muffler3d.rs`, `Segment::ThreeChamber`)**: Yasuda et al.
+  2010's commercial four-cylinder box is the rule's can (Ø200 × 450 mm) cut into three chambers
+  (140/150/160 mm), the gas reversing through three tubes. By 3D modes (chamber impedances from
+  the closed duct's Green's function, tubes as plane-wave ducts, one nodal network; tubes 120°
+  apart on half the radius so narrow cans hold them), hot gas: 10–16 dB at 150–270 Hz, 27–35 at
+  300–1000 Hz, 34–61 at 1.7–5.6 kHz, 17–28 at 6–9 kHz; Helmholtz peak 116 Hz vs his measured
+  123 Hz notch (the modes do not see the tubes' ~5 % of chamber 3). Fits D ≥ 2.15 pipes: every
+  rule rear box (the cross-plane V8's at 2.30). A TL evaluation is ~6 ms, the 2D wool sleeve
+  22 ms (taken at band centres only); designs are cached per process.
+  As the rule's rear box (gates `yas1`) it fixed inline4's fundamental but its rigid chambers
+  let 6–9 kHz through (wind over main: K20A −14.9→−12.9, K20C1, single, EJ25, vw-sdi
+  −30.1→−24.5) and its Helmholtz notch (Yasuda's, near 3700 rpm) failed the fundamental of
+  K20C1, K20A-tuned and vw-sdi: the user chose "whatever is more realistic", and against the real
+  recordings the lined chamber fails less. The rule keeps the lined chamber; the box is the
+  editor's "Add production box".
+- **Motoring is as loud as firing in the FV exhaust (2026-12-02)**: held 6800 rpm closed throttle
+  (plenum 22 kPa) the flat V8's port carries 3454 Pa rms above 3 kHz against 1520 at full load,
+  spread over the whole cycle (waves rattling in the primaries, not one valve event); radiated
+  above 3 kHz only 2.5 dB under full load, 43 % of 4–8 kHz in engine-order lines (full load 8 %).
+  Main is the same (held closed throttle 0.3–3.8 dB under full load in every band). The 458's
+  short open bypass lets it out as the drive's lift-off burst (+2.7 dB(A) at 7.62 s, plenum
+  31→25 kPa, no firing). Not the port film, afterburn, the synthesized sources, the junction to
+  the linear duct (continuous in pressure) or `gas_temperature`.
+  The preset keeps the road rule's exhaust (waveguide) until the FV exhaust follows the load;
+  the 458's own is `EngineDef::with_458_exhaust()` (user, 2026-12-02: separate, then research).

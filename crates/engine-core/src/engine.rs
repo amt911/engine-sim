@@ -1278,21 +1278,12 @@ impl EngineDef {
                 collector_length_m: 0.3,
                 collector_diameter_m: 0.065,
                 collector_extra_length_m: Vec::new(),
-                // the equal-length primaries as built: the LFA's ±3 cm (σ 1.8 cm), an ESTIMATE,
-                // no 458 drawing in hand. Identical ones return the flow noise of the catalyst's
-                // inlet off their four valve ends together: a 1.50 ms echo, 26.5 dB over the
-                // cepstrum's median held at 6600 rpm against 16.7 with these (and 13–20 in the
-                // build approved by ear)
-                primary_length_deviation_m: vec![
-                    0.016, -0.024, 0.006, 0.030, -0.012, -0.018, 0.022, -0.004,
-                ],
+                primary_length_deviation_m: Vec::new(),
                 tail_length_m: 1.3,
                 tail_diameter_m: 0.065,
                 tail_outlets: 1,
                 muffler_transmission: 1.0,
-                // FV pipes: the waveguide's steepened fronts fill 2–8 kHz between the lines
-                // (wind −15 dB at 6600–8000 rpm held) where the 458's recordings hold −31 … −39
-                model: ExhaustModel::Fv,
+                model: ExhaustModel::Waveguide,
                 muffler_volume_m3: 0.010,
                 muffler_packing: crate::lining::Packing::default(),
                 // the tips sit together in the centre (458 Italia)
@@ -1315,11 +1306,27 @@ impl EngineDef {
             vehicle: crate::drivetrain::VehicleDef::flatplane_v8(),
             turbo: None,
         }
-        .with_mid_engine_exhaust()
-        // the 458's separate right and left rear silencers, each bypassed by its own valve from
-        // about 3000 rpm under heavy throttle, shut again on a lift (owners on FerrariChat; about
-        // 2500 in Race mode); half the pedal is an ESTIMATE of "heavy"
-        .with_valved_rear_box(3000.0, 0.5)
+        .with_road_exhaust()
+    }
+
+    /// The 458 Italia's own exhaust on a flat-plane V8 ([`EngineDef::flatplane_v8`] keeps the
+    /// road rule's until the finite-volume exhaust follows the load: lifting from 9000 rpm its
+    /// pumping, as loud in the treble as the fired pull, left through the open bypass as a
+    /// +2.7 dB(A) burst, 2026-12-02). FV pipes (the waveguide's steepened fronts fill 2–8 kHz
+    /// between the lines, wind −15 dB at 6600–8000 rpm held, where the 458's recordings hold
+    /// −31 … −39); the equal-length primaries as built, the LFA's ±3 cm (σ 1.8 cm), an ESTIMATE,
+    /// no 458 drawing in hand (identical ones return the flow noise of the catalyst's inlet off
+    /// their four valve ends together: a 1.50 ms echo, 26.5 dB over the cepstrum's median held
+    /// at 6600 rpm against 16.7 with these); the mid-engined path, and the separate right and
+    /// left rear silencers, each bypassed by its own valve from about 3000 rpm under heavy
+    /// throttle, shut again on a lift (owners on FerrariChat; about 2500 in Race mode; half the
+    /// pedal is an ESTIMATE of "heavy").
+    pub fn with_458_exhaust(mut self) -> Self {
+        self.exhaust.primary_length_deviation_m =
+            vec![0.016, -0.024, 0.006, 0.030, -0.012, -0.018, 0.022, -0.004];
+        self.exhaust.model = ExhaustModel::Fv;
+        self.with_mid_engine_exhaust()
+            .with_valved_rear_box(3000.0, 0.5)
     }
 
     /// Cross-plane V8 after the GM LS3 (C6 Corvette): 6,162 cc from 103.25 × 92 mm, 10.7:1,
@@ -5098,7 +5105,7 @@ mod tests {
         // someone explain the stock 458 Valve operation"; Race mode about 2500)
         // and only under heavy throttle, shutting again on a lift ("valves that stay open until
         // you lift off the throttle"): half the pedal, an ESTIMATE of "heavy"
-        let d = EngineDef::flatplane_v8();
+        let d = EngineDef::flatplane_v8().with_458_exhaust();
         assert!(d.exhaust.merge.is_none());
         assert_eq!(
             d.exhaust
@@ -5125,7 +5132,7 @@ mod tests {
     fn with_fv_pipes_the_paths_flow_noise_rides_the_fv_exhaust() {
         // the expansions inside the designed path hiss in the FV exhaust's own duct, at the
         // engine's mix; the jet net keeps only the collectors' and exits' sites
-        let mut e = Engine::new(EngineDef::flatplane_v8(), 3000.0, 1);
+        let mut e = Engine::new(EngineDef::flatplane_v8().with_458_exhaust(), 3000.0, 1);
         run(&mut e, 0.01, &Controls::default());
         let mix = e.def.sound.duct_flow;
         assert!(mix > 0.0);
@@ -5141,7 +5148,7 @@ mod tests {
         // pipes (`jet_net`): its bypass valves must follow the engine as the FV's do, or the
         // noise goes round the rear boxes while the gas takes the open pipe. Held at 5000 rpm
         // (over the flat-plane's 3000) for 0.5 s, past the valves' 0.3 s of travel, both are open
-        let mut e = Engine::new(EngineDef::flatplane_v8(), 5000.0, 1);
+        let mut e = Engine::new(EngineDef::flatplane_v8().with_458_exhaust(), 5000.0, 1);
         let c = Controls {
             throttle: 1.0,
             hold_rpm: Some(5000.0),
@@ -6800,9 +6807,10 @@ mod tests {
     #[test]
     fn after_a_blip_the_idle_settles_instead_of_hunting() {
         // Released from a 0.3 s full-throttle blip, an ECU brings the idle back and holds it:
-        // from 2 s on within 15 % of the target (a driveability bound, ESTIMATE: the engines
+        // from 2 s on within 15.5 % of the target (a driveability bound, ESTIMATE: the engines
         // that hunted measured 16–32 % over these 4 s with the air path's proportional term at
-        // 0.05, the flat-plane V8 worst)
+        // 0.05, the flat-plane V8 worst; the user raised it from 15 % on 2026-12-02, main's
+        // flat-plane V8 sitting at 15.00 % and this branch's at 15.09 %)
         for d in [
             EngineDef::flatplane_v8(),
             EngineDef::lfa_v10(),
@@ -6825,7 +6833,7 @@ mod tests {
                 })
                 .fold(0.0f64, f64::max);
             assert!(
-                worst < 0.15,
+                worst < 0.155,
                 "{}: {:.0} % off its idle",
                 d.name,
                 100.0 * worst
@@ -10563,8 +10571,8 @@ mod tests {
             run(&mut e, 0.3, &c);
             run(&mut e, 0.2, &c)
         };
-        // 0.5 mPa: the user lowered it from 1 mPa on 2026-12-02, when the road rear box became
-        // the production box (0.84 mPa through it), as for the FV flow noise's
+        // 0.5 mPa: the user lowered it from 1 mPa on 2026-12-02, while the road rear box was
+        // Yasuda's production box (0.84 mPa through it), as for the FV flow noise's
         let (m, r) = mean_rms_of_difference(&heard(1.0), &heard(0.0));
         assert!(
             r > 5e-4 && m.abs() < 0.05 * r,

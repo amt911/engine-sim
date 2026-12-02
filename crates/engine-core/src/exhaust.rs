@@ -643,9 +643,12 @@ pub enum Segment {
 /// (every road preset without a drawn silencer carries it, `EngineDef::with_road_exhaust`):
 /// a close-coupled catalyst of about the swept volume (standard 400 cpsi / 0.165 mm substrate)
 /// and two silencers holding ten swept volumes between them (a rule of thumb for a muffler's
-/// whole volume): a centre one of 2 swept volumes 0.35 m long lined with [`PACKING_DEPTH_M`] of
-/// packing (`road_silencer`) and a rear one of 8 swept volumes 0.45 m long, a production box
-/// (`rear_silencer`), joined by `pipe_d` pipes. `swept_m3` is this branch's share.
+/// whole volume), a centre one of 2 swept volumes 0.35 m long and a rear one of 8 swept volumes
+/// 0.45 m long, each lined with [`PACKING_DEPTH_M`] of packing (`road_silencer`), joined by
+/// `pipe_d` pipes. `swept_m3` is this branch's share. Yasuda's production box
+/// ([`Segment::ThreeChamber`]) in the rear box's place passed the firing tone at the top but
+/// let 6–9 kHz through its rigid chambers (wind over main on five presets) and put its
+/// Helmholtz notch on the 2nd order near 3700 rpm (2026-12-02): the lined chamber stays.
 pub fn road_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
     let pipe = |length_m: f64| Segment::Pipe {
         length_m,
@@ -661,7 +664,7 @@ pub fn road_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
         pipe(tenth_mm(1.0 - c)),
         silencer(2.0 * swept_m3, 0.35),
         pipe(0.8),
-        rear_silencer(8.0 * swept_m3, 0.45, pipe_d),
+        silencer(8.0 * swept_m3, 0.45),
         pipe(0.3),
     ]
 }
@@ -682,7 +685,7 @@ pub fn mid_engine_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
         pipe(tenth_mm(0.4 - c)),
         cat,
         pipe(tenth_mm(0.5 - c)),
-        rear_silencer(10.0 * swept_m3, 0.45, pipe_d),
+        road_silencer(10.0 * swept_m3, 0.45, pipe_d),
         pipe(0.3),
     ]
 }
@@ -742,26 +745,6 @@ fn road_silencer(volume: f64, length_m: f64, pipe_d: f64) -> Segment {
         packing_porosity: default_porosity(),
         lining_m: 0.0,
     }
-}
-
-/// A road car's rear silencer holding `volume` over `length_m` on a `pipe_d` pipe: a
-/// production box ([`Segment::ThreeChamber`], Yasuda et al.'s commercial silencer, whose can is
-/// the rule's: Ø200 × 450 mm, 14 L for a 2 L four) where its three tubes fit the can, else
-/// [`road_silencer`]. A single lined chamber of the rule's volume set its first dome (≈ 21 dB at
-/// 150–300 Hz) on a four's firing tone near 7000 rpm and passed its second harmonic at its lined
-/// pass band (≈ 13 dB at 400 Hz): the firing line fell 5 dB under its harmonics where real
-/// recordings hold it the strongest (inline4, RENESIS, 2026-12-02). Yasuda's box passes
-/// 200–350 Hz at 9–13 dB and stops 450–1000 Hz at 25–28.
-fn rear_silencer(volume: f64, length_m: f64, pipe_d: f64) -> Segment {
-    let diameter_m = shell(volume, length_m);
-    if crate::muffler3d::production_can(length_m, diameter_m, pipe_d).is_some() {
-        return Segment::ThreeChamber {
-            length_m,
-            diameter_m,
-            pipe_diameter_m: pipe_d,
-        };
-    }
-    road_silencer(volume, length_m, pipe_d)
 }
 
 /// `x` m to a tenth of a millimetre: what a drawing would give (and a file keeps exactly).
@@ -4243,9 +4226,9 @@ pub(crate) mod tests {
         // 2.0 L in one branch, 50 mm pipes: catalyst of 2.0 L over 0.13 m → Ø 0.1400 m. The
         // centre box, 2 swept volumes (4.0 L) over 0.35 m, is a Ø 0.1206 m can: no air wider
         // than the pipe inside 41.7 mm of lining, so packed round the pipe, 35.3 mm deep. The
-        // rear box, 8 swept volumes (16 L) over 0.45 m, is a Ø 0.2128 m can: Yasuda's production
-        // box, its three 50 mm tubes 120° apart on a 53.2 mm circle (92 mm apart, 78.2 mm out
-        // of the 106.4 mm radius: they fit)
+        // rear box, 8 swept volumes (16 L) over 0.45 m, is a Ø 0.2128 m
+        // can lined 41.7 mm round Ø 0.1294 m of air, its 50 mm ports off the axis by the less of
+        // 0.6276·0.0647 = 0.0406 m (the (0,1) mode's nodal circle) and 0.0647 − 0.025 = 0.0397
         let path = road_exhaust(2.0e-3, 0.05);
         let cat: Vec<f64> = path
             .iter()
@@ -4261,16 +4244,20 @@ pub(crate) mod tests {
             "{:?}",
             path[3]
         );
-        let Segment::ThreeChamber {
+        let Segment::Chamber {
             length_m,
             diameter_m,
-            pipe_diameter_m,
+            port_diameter_m,
+            port_offset_m,
+            lining_m,
+            ..
         } = path[5]
         else {
             panic!("{:?}", path[5]);
         };
-        assert_eq!((length_m, pipe_diameter_m), (0.45, 0.05));
+        assert_eq!((length_m, port_diameter_m, lining_m), (0.45, 0.05, 0.0417));
         assert!((diameter_m - 0.2128).abs() < 5e-5, "{diameter_m}");
+        assert!((port_offset_m - 0.0397).abs() < 5e-5, "{port_offset_m}");
         assert!(
             matches!(path.last(), Some(Segment::Pipe { diameter_m, .. }) if *diameter_m == 0.05)
         );
@@ -4430,8 +4417,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_road_rear_box_passes_the_top_firing_tone_and_stops_its_harmonic_and_the_treble() {
-        // the rule's rear box for 2.0 L on 50 mm pipes. Yasuda's box by the plane-wave nodal
+    fn a_production_box_passes_the_top_firing_tone_and_stops_its_harmonic_and_the_treble() {
+        // the rule's rear can for 2.0 L (Ø 0.2128 × 0.45 m) on 50 mm pipes as Yasuda's
+        // production box. His box by the plane-wave nodal
         // model of 2026-11-14 (papers/silencers/reactive-study/yasuda_nodal.py, hot gas) loses
         // 9–13 dB at 200–350 Hz and 25–28 at 450–1000 Hz: a four's firing tone near 7000 rpm
         // (233 Hz) passes at least 8 dB more than its second harmonic. Above its cross modes the
@@ -4456,7 +4444,11 @@ pub(crate) mod tests {
                 })
                 .collect::<Vec<f64>>()
         };
-        let rear = road_exhaust(2.0e-3, 0.05)[5].clone();
+        let rear = Segment::ThreeChamber {
+            length_m: 0.45,
+            diameter_m: 0.2128,
+            pipe_diameter_m: 0.05,
+        };
         let open = Segment::Chamber {
             length_m: 0.45,
             diameter_m: 0.2128,
@@ -4481,8 +4473,9 @@ pub(crate) mod tests {
     #[test]
     fn a_mid_engined_exhaust_has_only_the_rear_box() {
         // 2.0 L in one branch, 50 mm pipes: catalyst Ø 0.1400 m as on the road exhaust; one rear
-        // box holding the rule's whole 10 swept volumes (20 L) over 0.45 m: a Ø 0.2379 m
-        // production box (Yasuda's pattern, as the road exhaust's rear box); 0.4 m to the
+        // box holding the rule's whole 10 swept volumes (20 L) over 0.45 m: a Ø 0.2379 m can
+        // lined 41.7 mm round Ø 0.1545 m of air, its ports 0.6276·0.07725 = 0.0485 m off the
+        // axis (on the (0,1) nodal circle, inside the 0.0523 the air allows); 0.4 m to the
         // brick, 0.5 m on to the box, each less one 0.0576 m cone (0.045/tan 38°), 0.3 m of tail
         let pipe = |length_m: f64| Segment::Pipe {
             length_m,
@@ -4496,16 +4489,20 @@ pub(crate) mod tests {
             matches!(path[1], Segment::Catalyst { diameter_m, .. } if (diameter_m - 0.1400).abs() < 5e-4)
         );
         assert!(close(&path[2], 0.4424), "{:?}", path[2]);
-        let Segment::ThreeChamber {
+        let Segment::Chamber {
             length_m,
             diameter_m,
-            pipe_diameter_m,
+            port_diameter_m,
+            port_offset_m,
+            lining_m,
+            ..
         } = path[3]
         else {
             panic!("{:?}", path[3]);
         };
-        assert_eq!((length_m, pipe_diameter_m), (0.45, 0.05));
+        assert_eq!((length_m, port_diameter_m, lining_m), (0.45, 0.05, 0.0417));
         assert!((diameter_m - 0.2379).abs() < 5e-4, "{diameter_m}");
+        assert!((port_offset_m - 0.0485).abs() < 5e-5, "{port_offset_m}");
         assert_eq!(path[4], pipe(0.3));
     }
 
