@@ -95,13 +95,13 @@ engine:
     merge: null
     branch_bypass:
       closed:
-      - kind: muffler
+      - kind: chamber
         length_m: 0.45
         diameter_m: 0.2522
-        tube_diameter_m: 0.1688
+        port_diameter_m: 0.065
+        port_offset_m: 0.0519
+        lining_m: 0.0417
         packing_resistivity: 16000.0
-        packing_porosity: 0.95
-        lining_m: 0.0
       open:
       - kind: pipe
         length_m: 0.45

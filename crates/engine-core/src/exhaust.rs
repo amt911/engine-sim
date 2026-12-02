@@ -48,6 +48,9 @@ fn exit_diameter(path: &[Segment]) -> f64 {
             *diameter_m
         }
         Some(Segment::Measured { bore_m, .. }) => *bore_m,
+        Some(Segment::Chamber {
+            port_diameter_m, ..
+        }) => *port_diameter_m,
         Some(Segment::Muffler {
             diameter_m,
             tube_diameter_m,
@@ -569,6 +572,21 @@ pub enum Segment {
         #[serde(default)]
         lining_m: f64,
     },
+    /// A chamber the gas crosses between two ports of `port_diameter_m` set `port_offset_m` off
+    /// its axis on opposite end plates (no line of sight between them), its `diameter_m` shell
+    /// lined `lining_m` deep with fibre of `packing_resistivity` (Pa·s/m²; a 0 lining: rigid),
+    /// by modal expansion in three dimensions ([`crate::chamber3d`]): its loss on the waves both
+    /// ways along a straight bore of the ports'.
+    Chamber {
+        length_m: f64,
+        diameter_m: f64,
+        port_diameter_m: f64,
+        port_offset_m: f64,
+        #[serde(default)]
+        lining_m: f64,
+        #[serde(default = "default_resistivity")]
+        packing_resistivity: f64,
+    },
     /// A catalytic converter: a ceramic monolith of square channels, `cells_per_in2` of them
     /// per square inch of its `diameter_m` face, walls `wall_m` thick, `length_m` long, between
     /// an inlet and an outlet cone each `cone_length_m` long from the pipes either side (0: the
@@ -678,20 +696,35 @@ pub fn cones_of(seg: &Segment) -> f64 {
 pub const PACKING_DEPTH_M: f64 = 0.0417;
 
 /// A road silencer holding `volume` over `length_m` on a `pipe_d` pipe: a can of that volume
-/// lined at its wall with [`PACKING_DEPTH_M`] of packing behind a perforated liner, the gas
-/// crossing the open airway inside it, which steps out from the pipe and back (an expansion
-/// chamber's reactive loss on the low orders, the packing's on the highs; the 2D model takes
-/// the liner as its perforated tube). A can too narrow for that airway to be wider than the
-/// pipe is packed round the pipe itself, the can as wide as the packing needs. ESTIMATE: the
-/// split of the rule's volume between an open chamber and its lining is no one car's drawing.
-/// The car's pipe carried through the can instead, the lining behind an air gap (`lining_m`,
-/// a combination muffler), passed more of the steepened blowdown's treble (2026-12-02).
+/// lined at its wall with [`PACKING_DEPTH_M`] of packing, the gas crossing its air between ports
+/// of the pipe's bore off its axis on opposite end plates, no line of sight between them
+/// ([`Segment::Chamber`]): the can's volume reacts on the low orders, the lining takes the modes
+/// the treble crosses by. The ports sit on the first radial mode's nodal circle (r = 0.6276 of
+/// the air's radius, J₀(3.8317·r) = 0), or as far out as the air allows. A can too narrow for
+/// air wider than the pipe inside its lining keeps the rule's volume (never narrower than 1.5
+/// pipes) packed round the pipe, as deep as the can allows: widened to hold the full 41.7 mm it
+/// grew a single's centre box 3.6-fold and took its low orders (2026-12-02). ESTIMATE: one such chamber for the rule's volume is no one car's drawing; a
+/// straight-through can lets the steepened blowdown's treble down its axis (a rigid Ø 213 mm
+/// can on 50 mm pipes passes 2.9–8 kHz at 0–4 dB; lined round an open airway, or round the
+/// pipe behind an air gap, the broadband treble stood 3–16 dB over main's packed cans).
 fn road_silencer(volume: f64, length_m: f64, pipe_d: f64) -> Segment {
-    let liner = (shell(volume, length_m) - 2.0 * PACKING_DEPTH_M).max(pipe_d);
+    let shell_d = shell(volume, length_m);
+    let air = shell_d - 2.0 * PACKING_DEPTH_M;
+    if air > pipe_d {
+        let offset = (0.6276 * 0.5 * air).min(0.5 * (air - pipe_d));
+        return Segment::Chamber {
+            length_m,
+            diameter_m: shell_d,
+            port_diameter_m: pipe_d,
+            port_offset_m: tenth_mm(offset),
+            lining_m: PACKING_DEPTH_M,
+            packing_resistivity: default_resistivity(),
+        };
+    }
     Segment::Muffler {
         length_m,
-        diameter_m: tenth_mm(liner + 2.0 * PACKING_DEPTH_M),
-        tube_diameter_m: tenth_mm(liner),
+        diameter_m: shell_d.max(1.5 * pipe_d),
+        tube_diameter_m: pipe_d,
         packing_resistivity: default_resistivity(),
         packing_porosity: default_porosity(),
         lining_m: 0.0,
@@ -960,6 +993,11 @@ impl ExhaustDef {
                 Segment::Resonator { .. } | Segment::Crossover { .. } => {}
                 Segment::Measured {
                     length_m, bore_m, ..
+                }
+                | Segment::Chamber {
+                    length_m,
+                    port_diameter_m: bore_m,
+                    ..
                 } => friction += f * length_m / (bore_m * area(bore_m).powi(2)),
             }
         }
@@ -1210,6 +1248,12 @@ fn passage_diameter(seg: &Segment) -> Option<f64> {
     match *seg {
         Segment::Pipe { diameter_m, .. } | Segment::Catalyst { diameter_m, .. } => Some(diameter_m),
         Segment::Measured { bore_m, .. } => Some(bore_m),
+        // the jet from the inlet port opens into the chamber's air
+        Segment::Chamber {
+            diameter_m,
+            lining_m,
+            ..
+        } => Some(diameter_m - 2.0 * lining_m),
         Segment::Muffler {
             diameter_m,
             tube_diameter_m,
@@ -1430,6 +1474,35 @@ fn segments_duct(
                 } else {
                     brick
                 }
+            }
+            Segment::Chamber {
+                length_m,
+                diameter_m,
+                port_diameter_m,
+                port_offset_m,
+                lining_m,
+                packing_resistivity,
+            } => {
+                // the 3D chamber's loss on the waves both ways, like a packed silencer's
+                let chamber = crate::chamber3d::Chamber {
+                    radius: 0.5 * diameter_m - lining_m,
+                    len: length_m,
+                    port_radius: 0.5 * port_diameter_m,
+                    offset: port_offset_m,
+                    lining: (lining_m > 0.0 && packing_resistivity > 0.0)
+                        .then_some((lining_m, packing_resistivity)),
+                };
+                let gas = crate::silencer2d::Gas {
+                    c: C_TAIL,
+                    rho: crate::units::ATM_PA / (crate::gas::R_AIR * TAIL_T),
+                };
+                Duct::new(vec![
+                    plain(length_m, port_diameter_m).with_filter(chamber.transmission_eq_in(
+                        gas,
+                        1.0 / dt,
+                        memo,
+                    )),
+                ])
             }
             Segment::Measured {
                 length_m,
@@ -4107,34 +4180,40 @@ pub(crate) mod tests {
     #[test]
     fn a_road_exhaust_follows_its_sizing_rules() {
         // 2.0 L in one branch, 50 mm pipes: catalyst of 2.0 L over 0.13 m → Ø 0.1400 m. The
-        // centre box, 2 swept volumes (4.0 L) over 0.35 m, is a Ø 0.1206 m can: too narrow for
-        // 41.7 mm of packing round an open airway wider than the pipe, so the packing goes
-        // round the pipe itself, Ø 0.05 + 2·0.0417 = 0.1334 m. The rear box, 8 swept volumes
-        // (16 L) over 0.45 m, is a Ø 0.2128 m can, lined 41.7 mm deep: an open airway of
-        // Ø 0.2128 − 0.0834 = 0.1294 m
+        // centre box, 2 swept volumes (4.0 L) over 0.35 m, is a Ø 0.1206 m can: no air wider
+        // than the pipe inside 41.7 mm of lining, so packed round the pipe, 35.3 mm deep. The
+        // rear box, 8 swept volumes (16 L) over 0.45 m, is a Ø 0.2128 m
+        // can lined 41.7 mm round Ø 0.1294 m of air, its 50 mm ports off the axis by the less of
+        // 0.6276·0.0647 = 0.0406 m (the (0,1) mode's nodal circle) and 0.0647 − 0.025 = 0.0397
         let path = road_exhaust(2.0e-3, 0.05);
-        let diameters: Vec<(f64, f64)> = path
+        let cat: Vec<f64> = path
             .iter()
             .filter_map(|s| match *s {
-                Segment::Catalyst { diameter_m, .. } => Some((diameter_m, 0.0)),
-                Segment::Muffler {
-                    diameter_m,
-                    tube_diameter_m,
-                    ..
-                } => Some((diameter_m, tube_diameter_m)),
+                Segment::Catalyst { diameter_m, .. } => Some(diameter_m),
                 _ => None,
             })
             .collect();
-        assert_eq!(diameters.len(), 3);
-        for (got, want) in diameters
-            .iter()
-            .zip([(0.1400, 0.0), (0.1334, 0.05), (0.2128, 0.1294)])
-        {
-            assert!(
-                (got.0 - want.0).abs() < 5e-4 && (got.1 - want.1).abs() < 5e-4,
-                "{got:?} vs {want:?}"
-            );
-        }
+        assert_eq!(cat.len(), 1);
+        assert!((cat[0] - 0.1400).abs() < 5e-4, "{cat:?}");
+        assert!(
+            matches!(path[3], Segment::Muffler { diameter_m, tube_diameter_m, .. } if (diameter_m - 0.1206).abs() < 5e-5 && tube_diameter_m == 0.05),
+            "{:?}",
+            path[3]
+        );
+        let Segment::Chamber {
+            length_m,
+            diameter_m,
+            port_diameter_m,
+            port_offset_m,
+            lining_m,
+            ..
+        } = path[5]
+        else {
+            panic!("{:?}", path[5]);
+        };
+        assert_eq!((length_m, port_diameter_m, lining_m), (0.45, 0.05, 0.0417));
+        assert!((diameter_m - 0.2128).abs() < 5e-5, "{diameter_m}");
+        assert!((port_offset_m - 0.0397).abs() < 5e-5, "{port_offset_m}");
         assert!(
             matches!(path.last(), Some(Segment::Pipe { diameter_m, .. }) if *diameter_m == 0.05)
         );
@@ -4251,10 +4330,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_lined_chamber_with_its_ports_off_the_axis_stops_the_treble_an_open_one_passes() {
+        // 16 L over 0.45 m on 50 mm ports: rigid with the ports on the axis it passes 3 kHz
+        // (0.1 dB, above its (0,1) cut-on at 2866 Hz), lined 41.7 mm with the ports 39.7 mm off
+        // on opposite sides it takes 47.9 (papers/silencers/offset-study): through the duct at
+        // least 20 dB less there
+        let dt = 1.0 / 96_000.0;
+        let through = |lining_m: f64, port_offset_m: f64| {
+            let path = vec![Segment::Chamber {
+                length_m: 0.45,
+                diameter_m: 0.2128,
+                port_diameter_m: 0.05,
+                port_offset_m,
+                lining_m,
+                packing_resistivity: 16_000.0,
+            }];
+            let mut d = segments_duct(
+                &path,
+                1.0,
+                (1.0, 0.05),
+                dt,
+                LINING_SEGMENT_M,
+                false,
+                &mut crate::silencer2d::EqMemo::default(),
+            );
+            (0..(0.05 / dt) as usize)
+                .map(|k| {
+                    let out = d.at_far();
+                    d.send(if k == 0 { 1.0 } else { 0.0 }, 0.0);
+                    out
+                })
+                .collect::<Vec<f64>>()
+        };
+        let (lined, open) = (through(0.0417, 0.0397), through(0.0, 0.0));
+        let db = 10.0
+            * (band_power(&lined, dt, 2800.0, 3200.0) / band_power(&open, dt, 2800.0, 3200.0))
+                .log10();
+        assert!(
+            db < -20.0,
+            "lined off-axis over open on-axis at 3 kHz: {db:+.1} dB"
+        );
+    }
+
+    #[test]
     fn a_mid_engined_exhaust_has_only_the_rear_box() {
         // 2.0 L in one branch, 50 mm pipes: catalyst Ø 0.1400 m as on the road exhaust; one rear
         // box holding the rule's whole 10 swept volumes (20 L) over 0.45 m: a Ø 0.2379 m can
-        // lined 41.7 mm deep round an open airway of Ø 0.2379 − 0.0834 = 0.1545 m; 0.4 m to the
+        // lined 41.7 mm round Ø 0.1545 m of air, its ports 0.6276·0.07725 = 0.0485 m off the
+        // axis (on the (0,1) nodal circle, inside the 0.0523 the air allows); 0.4 m to the
         // brick, 0.5 m on to the box, each less one 0.0576 m cone (0.045/tan 38°), 0.3 m of tail
         let pipe = |length_m: f64| Segment::Pipe {
             length_m,
@@ -4268,19 +4391,20 @@ pub(crate) mod tests {
             matches!(path[1], Segment::Catalyst { diameter_m, .. } if (diameter_m - 0.1400).abs() < 5e-4)
         );
         assert!(close(&path[2], 0.4424), "{:?}", path[2]);
-        let Segment::Muffler {
+        let Segment::Chamber {
             length_m,
             diameter_m,
-            tube_diameter_m,
+            port_diameter_m,
+            port_offset_m,
             lining_m,
             ..
         } = path[3]
         else {
             panic!("{:?}", path[3]);
         };
-        assert_eq!((length_m, lining_m), (0.45, 0.0));
-        assert!((tube_diameter_m - 0.1545).abs() < 5e-4, "{tube_diameter_m}");
+        assert_eq!((length_m, port_diameter_m, lining_m), (0.45, 0.05, 0.0417));
         assert!((diameter_m - 0.2379).abs() < 5e-4, "{diameter_m}");
+        assert!((port_offset_m - 0.0485).abs() < 5e-5, "{port_offset_m}");
         assert_eq!(path[4], pipe(0.3));
     }
 

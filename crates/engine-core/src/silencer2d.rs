@@ -91,7 +91,7 @@ fn j0(z: C) -> C {
 /// Characteristic impedance and wavenumber of the fibre: Nice's fit (JSV 262 eqs. 22–23,
 /// conjugated to e^{jωt}), made at ρ = 1.1555 kg/m³ in ρf/R — so a gas of other density
 /// reads it at f·ρ/1.1555.
-fn fibre(f: f64, r: f64, z0: f64, k0: f64, rho0: f64) -> (C, C) {
+pub(crate) fn fibre(f: f64, r: f64, z0: f64, k0: f64, rho0: f64) -> (C, C) {
     let x = f * rho0 / 1.1555 / r;
     let za = z0 * C::new(1.0 + 0.0855 * x.powf(-0.754), -0.0765 * x.powf(-0.732));
     let ka = k0 * C::new(1.0 + 0.1472 * x.powf(-0.577), -0.1734 * x.powf(-0.595));
@@ -626,6 +626,19 @@ pub struct EqMemo(Vec<([u64; 11], Cascade)>);
 const MEMO_KEEP: usize = 32;
 
 impl EqMemo {
+    /// The design remembered under `key`, or `design()` remembered now.
+    pub(crate) fn remember(&mut self, key: [u64; 11], design: impl FnOnce() -> Cascade) -> Cascade {
+        if let Some((_, eq)) = self.0.iter().find(|(k, _)| *k == key) {
+            return eq.clone();
+        }
+        let eq = design();
+        if self.0.len() >= MEMO_KEEP {
+            self.0.remove(0);
+        }
+        self.0.push((key, eq.clone()));
+        eq
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -666,10 +679,15 @@ impl Silencer {
     /// The silencer's transmission as an equalizer at `fs`: −TL at [`eq_points`] in `gas`
     /// (a point the matching fails on takes its neighbour's).
     pub fn transmission_eq(&self, gas: Gas, fs: f64) -> Cascade {
-        let mut t: Vec<Option<f64>> = eq_points(fs)
-            .iter()
-            .map(|&f| self.transmission_loss_db(f, gas).map(|tl| -tl))
-            .collect();
+        loss_eq_of(|f| self.transmission_loss_db(f, gas), fs)
+    }
+}
+
+/// The equalizer of a transmission loss `tl` (dB, None where it fails) at [`eq_points`] of `fs`:
+/// a point that fails takes its neighbour's.
+pub(crate) fn loss_eq_of(tl: impl Fn(f64) -> Option<f64>, fs: f64) -> Cascade {
+    {
+        let mut t: Vec<Option<f64>> = eq_points(fs).iter().map(|&f| tl(f).map(|tl| -tl)).collect();
         for i in 1..t.len() {
             if t[i].is_none() {
                 t[i] = t[i - 1];

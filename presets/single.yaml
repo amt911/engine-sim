@@ -63,7 +63,7 @@ engine:
       diameter_m: 0.045
     - kind: muffler
       length_m: 0.35
-      diameter_m: 0.1284
+      diameter_m: 0.0675
       tube_diameter_m: 0.045
       packing_resistivity: 16000.0
       packing_porosity: 0.95
@@ -73,7 +73,7 @@ engine:
       diameter_m: 0.045
     - kind: muffler
       length_m: 0.45
-      diameter_m: 0.1284
+      diameter_m: 0.1063
       tube_diameter_m: 0.045
       packing_resistivity: 16000.0
       packing_porosity: 0.95

@@ -1484,7 +1484,8 @@ impl EngineDef {
         let path = &mut self.exhaust.after_collector;
         let n = path.len();
         if n >= 2
-            && let Segment::Muffler { length_m, .. } = path[n - 2]
+            && let Segment::Muffler { length_m, .. } | Segment::Chamber { length_m, .. } =
+                path[n - 2]
             && let Segment::Pipe { diameter_m, .. } = path[n - 1]
         {
             let tips = path.pop().into_iter().collect();
@@ -4722,8 +4723,8 @@ mod tests {
     #[test]
     fn every_road_car_carries_a_catalyst_and_silencers_packed_as_measured() {
         // a road car has a catalyst and silencers lined 41.7 mm deep (`road_exhaust`: the median
-        // of six measured automotive silencers) round an airway no narrower than its own pipe,
-        // whoever drew the car, a box behind a bank's bypass valve with them; the LFA keeps its
+        // of six measured automotive silencers), packed round its own pipe or lining a chamber
+        // its ports cross, whoever drew the car, a box behind a bank's bypass valve with them; the LFA keeps its
         // drawn valved silencer and the bridge-port race engine its open pipe
         use crate::exhaust::Segment;
         let road = [
@@ -4754,13 +4755,18 @@ mod tests {
                         length_m,
                         diameter_m,
                         ..
+                    }
+                    | Segment::Chamber {
+                        length_m,
+                        diameter_m,
+                        ..
                     } => std::f64::consts::PI * 0.25 * diameter_m * diameter_m * length_m,
                     _ => 0.0,
                 })
                 .sum();
             assert_eq!(cats, 1, "{}: {cats} catalysts", d.name);
             assert!(volume > 0.0, "{}: no silencer", d.name);
-            // their airways no narrower than the car's own pipe, the packing 41.7 mm deep round
+            // their airways no narrower than the car's own pipe, packed no deeper than 41.7 mm round
             for s in &path {
                 if let Segment::Muffler {
                     diameter_m,
@@ -4773,12 +4779,23 @@ mod tests {
                         "{}: airway {tube_diameter_m} m",
                         d.name
                     );
+                    // as deep as the rule's can allows, never deeper than measured
                     let depth = 0.5 * (diameter_m - tube_diameter_m);
                     assert!(
-                        (depth - 0.0417).abs() < 1e-4,
+                        depth > 0.005 && depth < 0.0417 + 1e-4,
                         "{}: packed {depth} m",
                         d.name
                     );
+                }
+                // a chamber's ports the car's pipe, its shell lined as deep
+                if let Segment::Chamber {
+                    port_diameter_m,
+                    lining_m,
+                    ..
+                } = s
+                {
+                    assert_eq!(*port_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
+                    assert_eq!(*lining_m, 0.0417, "{}", d.name);
                 }
             }
         }
@@ -8075,7 +8092,13 @@ mod tests {
             .exhaust
             .after_collector
             .iter()
-            .filter(|s| matches!(s, crate::exhaust::Segment::Muffler { .. }))
+            .filter(|s| {
+                matches!(
+                    s,
+                    crate::exhaust::Segment::Muffler { .. }
+                        | crate::exhaust::Segment::Chamber { .. }
+                )
+            })
             .count();
         assert_eq!(mufflers, 2);
     }
