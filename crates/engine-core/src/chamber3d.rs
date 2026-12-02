@@ -99,6 +99,87 @@ fn rigid_zeros(m: usize, n: usize) -> Vec<f64> {
     out
 }
 
+/// One transverse mode of a circular duct: J_m(k_r r)·cos mθ (and sin mθ for m ≥ 1), its
+/// radial wavenumber `kr` (complex off a lined wall) and `lam`, (1/S)∫ψ² dS over the section
+/// with no conjugate (the lined modes are orthogonal without it), halved for m ≥ 1.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Mode {
+    pub m: usize,
+    pub kr: C,
+    pub lam: C,
+}
+
+/// The transverse modes of a duct of air radius `radius` at `f` Hz in `gas`, its shell rigid
+/// or lined `lining` = (depth m, resistivity Pa·s/m²) as in [`Chamber`]: for every m ≤
+/// [`M_MAX`] the roots of x·J_m'(x) + j kRβ·J_m(x) = 0, each found by Newton from the rigid
+/// wall's zero (the plane mode off a soft wall: −x²/2 + j kRβ = 0).
+pub(crate) fn modes(radius: f64, lining: Option<(f64, f64)>, f: f64, gas: Gas) -> Vec<Mode> {
+    let k = 2.0 * std::f64::consts::PI * f / gas.c;
+    let (rho, z0) = (gas.rho, gas.rho * gas.c);
+    let r = radius;
+    // the wall's admittance ratio β = ρc/Z_w: Z_w = −j Z̃ cot(k̃ d) over a rigid shell
+    let beta = match lining {
+        Some((d, res)) if d > 0.0 => {
+            let (zt, kt) = crate::silencer2d::fibre(f, res, z0, k, rho);
+            let zw = -C::i() * zt / (kt * d).tan();
+            z0 / zw
+        }
+        _ => C::new(0.0, 0.0),
+    };
+    let jkrb = C::i() * k * r * beta;
+    let mut out = Vec::new();
+    for m in 0..=M_MAX {
+        let mf = m as f64;
+        let mut seen: Vec<C> = Vec::new();
+        for &lam in &rigid_table()[m] {
+            // F' = −(x − m²/x)J_m + j kRβ J_m'
+            let mut x = if lam > 0.0 {
+                C::new(lam, 0.0)
+            } else {
+                (2.0 * jkrb).sqrt()
+            };
+            let mut ok = x.norm() < 1e-12;
+            for _ in 0..60 {
+                if ok {
+                    break;
+                }
+                let (j, jp) = jm(m, x);
+                let fx = x * jp + jkrb * j;
+                let dfx = -(x - mf * mf / x) * j + jkrb * jp;
+                let step = fx / dfx;
+                if !step.is_finite() {
+                    break;
+                }
+                x -= step;
+                ok = step.norm() < 1e-11 * x.norm().max(1.0);
+            }
+            if !ok || seen.iter().any(|y| (x - y).norm() < 1e-6) {
+                continue;
+            }
+            seen.push(x);
+            let (j, jp) = jm(m, x);
+            // a cos mθ mode of m ≥ 1 holds half of the section's integral
+            let norm = if x.norm() < 1e-12 {
+                C::new(1.0, 0.0)
+            } else {
+                jp * jp + (1.0 - mf * mf / (x * x)) * j * j
+            };
+            out.push(Mode {
+                m,
+                kr: x / r,
+                lam: if m == 0 { norm } else { 0.5 * norm },
+            });
+        }
+    }
+    out
+}
+
+/// The axial wavenumber of `mode` at wavenumber `k`, its imaginary part ≤ 0 (decaying).
+pub(crate) fn axial(k: f64, mode: &Mode) -> C {
+    let kz = (C::new(k * k, 0.0) - mode.kr * mode.kr).sqrt();
+    if kz.im > 0.0 { -kz } else { kz }
+}
+
 impl Chamber {
     /// Transmission loss (dB) at `f` Hz in `gas`, between anechoic pipes of the ports' bore;
     /// None if no mode is found.
@@ -107,84 +188,31 @@ impl Chamber {
         let k = w / gas.c;
         let (rho, z0) = (gas.rho, gas.rho * gas.c);
         let r = self.radius;
-        // the wall's admittance ratio β = ρc/Z_w: Z_w = −j Z̃ cot(k̃ d) over a rigid shell
-        let beta = match self.lining {
-            Some((d, res)) if d > 0.0 => {
-                let (zt, kt) = crate::silencer2d::fibre(f, res, z0, k, rho);
-                let zw = -C::i() * zt / (kt * d).tan();
-                z0 / zw
-            }
-            _ => C::new(0.0, 0.0),
-        };
-        let jkrb = C::i() * k * r * beta;
         let s_c = std::f64::consts::PI * r * r;
         let s_p = std::f64::consts::PI * self.port_radius * self.port_radius;
         let (mut a11, mut a12, mut a21, mut a22) =
             (C::default(), C::default(), C::default(), C::default());
         let mut found = 0;
-        for m in 0..=M_MAX {
-            let mf = m as f64;
-            let mut seen: Vec<C> = Vec::new();
-            for &lam in &rigid_table()[m] {
-                // x = k_r R with x·J_m'(x) + j kRβ·J_m(x) = 0, from the rigid wall's zero (the
-                // plane mode off a soft wall: −x²/2 + j kRβ = 0); F' = −(x − m²/x)J_m + j kRβ J_m'
-                let mut x = if lam > 0.0 {
-                    C::new(lam, 0.0)
-                } else {
-                    (2.0 * jkrb).sqrt()
-                };
-                let mut ok = x.norm() < 1e-12;
-                for _ in 0..60 {
-                    if ok {
-                        break;
-                    }
-                    let (j, jp) = jm(m, x);
-                    let fx = x * jp + jkrb * j;
-                    let dfx = -(x - mf * mf / x) * j + jkrb * jp;
-                    let step = fx / dfx;
-                    if !step.is_finite() {
-                        break;
-                    }
-                    x -= step;
-                    ok = step.norm() < 1e-11 * x.norm().max(1.0);
-                }
-                if !ok || seen.iter().any(|y| (x - y).norm() < 1e-6) {
-                    continue;
-                }
-                seen.push(x);
-                let kr = x / r;
-                let (j, jp) = jm(m, x);
-                // (1/S)∫ψ² dS, no conjugate (the lined modes are orthogonal without it); a
-                // cos mθ mode of m ≥ 1 holds half of it
-                let norm = if x.norm() < 1e-12 {
-                    C::new(1.0, 0.0)
-                } else {
-                    jp * jp + (1.0 - mf * mf / (x * x)) * j * j
-                };
-                let lam_n = if m == 0 { norm } else { 0.5 * norm };
-                let p = piston_average(m, kr, self.offset, self.port_radius);
-                let mut kz = (k * k - kr * kr).sqrt();
-                if kz.im > 0.0 {
-                    kz = -kz;
-                }
-                let (sin, cos) = ((kz * self.len).sin(), (kz * self.len).cos());
-                let g = C::i() * w * rho / (s_c * lam_n * kz);
-                // the ports on opposite sides: cos(mπ)
-                let ang = if m % 2 == 0 { 1.0 } else { -1.0 };
-                let (cot, csc) = (cos / sin, 1.0 / sin);
-                let terms = [
-                    -g * p * p * s_p * cot,
-                    g * p * p * ang * s_p * csc,
-                    -g * p * p * ang * s_p * csc,
-                    g * p * p * s_p * cot,
-                ];
-                if terms.iter().all(|t| t.is_finite()) {
-                    a11 += terms[0];
-                    a12 += terms[1];
-                    a21 += terms[2];
-                    a22 += terms[3];
-                    found += 1;
-                }
+        for mode in modes(r, self.lining, f, gas) {
+            let p = piston_average(mode.m, mode.kr, self.offset, self.port_radius);
+            let kz = axial(k, &mode);
+            let (sin, cos) = ((kz * self.len).sin(), (kz * self.len).cos());
+            let g = C::i() * w * rho / (s_c * mode.lam * kz);
+            // the ports on opposite sides: cos(mπ)
+            let ang = if mode.m % 2 == 0 { 1.0 } else { -1.0 };
+            let (cot, csc) = (cos / sin, 1.0 / sin);
+            let terms = [
+                -g * p * p * s_p * cot,
+                g * p * p * ang * s_p * csc,
+                -g * p * p * ang * s_p * csc,
+                g * p * p * s_p * cot,
+            ];
+            if terms.iter().all(|t| t.is_finite()) {
+                a11 += terms[0];
+                a12 += terms[1];
+                a21 += terms[2];
+                a22 += terms[3];
+                found += 1;
             }
         }
         if found == 0 {

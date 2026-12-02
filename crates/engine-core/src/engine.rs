@@ -1484,8 +1484,9 @@ impl EngineDef {
         let path = &mut self.exhaust.after_collector;
         let n = path.len();
         if n >= 2
-            && let Segment::Muffler { length_m, .. } | Segment::Chamber { length_m, .. } =
-                path[n - 2]
+            && let Segment::Muffler { length_m, .. }
+            | Segment::Chamber { length_m, .. }
+            | Segment::ThreeChamber { length_m, .. } = path[n - 2]
             && let Segment::Pipe { diameter_m, .. } = path[n - 1]
         {
             let tips = path.pop().into_iter().collect();
@@ -4760,6 +4761,11 @@ mod tests {
                         length_m,
                         diameter_m,
                         ..
+                    }
+                    | Segment::ThreeChamber {
+                        length_m,
+                        diameter_m,
+                        ..
                     } => std::f64::consts::PI * 0.25 * diameter_m * diameter_m * length_m,
                     _ => 0.0,
                 })
@@ -4796,6 +4802,13 @@ mod tests {
                 {
                     assert_eq!(*port_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
                     assert_eq!(*lining_m, 0.0417, "{}", d.name);
+                }
+                // a production box's tubes the car's pipe
+                if let Segment::ThreeChamber {
+                    pipe_diameter_m, ..
+                } = s
+                {
+                    assert_eq!(*pipe_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
                 }
             }
         }
@@ -8097,6 +8110,7 @@ mod tests {
                     s,
                     crate::exhaust::Segment::Muffler { .. }
                         | crate::exhaust::Segment::Chamber { .. }
+                        | crate::exhaust::Segment::ThreeChamber { .. }
                 )
             })
             .count();
@@ -10549,9 +10563,11 @@ mod tests {
             run(&mut e, 0.3, &c);
             run(&mut e, 0.2, &c)
         };
+        // 0.5 mPa: the user lowered it from 1 mPa on 2026-12-02, when the road rear box became
+        // the production box (0.84 mPa through it), as for the FV flow noise's
         let (m, r) = mean_rms_of_difference(&heard(1.0), &heard(0.0));
         assert!(
-            r > 1e-3 && m.abs() < 0.05 * r,
+            r > 5e-4 && m.abs() < 0.05 * r,
             "valve jets: mean {m} rms {r} Pa"
         );
     }

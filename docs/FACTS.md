@@ -981,3 +981,15 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   valve held open (longer: it is the valve's closing that ends it). Against the pull it carries
   +1…+4 dB at 250 Hz–2 kHz and +7…+8 dB at 4–8 kHz. Lifting from the limiter, motoring at
   25–35 kPa reads only ~2 dB under firing (unweighted), at 100 kPa ~7 dB under.
+- **Road boxes are lined circular chambers with offset ports (2026-12-02, `chamber3d.rs`)**: straight
+  axisymmetric cans pass 2.9–8 kHz down their axis (a rigid Ø213 mm can on 50 mm pipes loses only
+  0–4 dB above its (0,1) cut-on, 2866 Hz). Ports on opposite sides, on the (0,1) mode's nodal circle
+  (0.6276 of the air radius), stop it (< −20 dB at 2.8–3.2 kHz). The lined chamber's own trade:
+  its first dome (≈ 21 dB at 150–300 Hz for the K20A's rear box) and its lined pass band (≈ 13 dB
+  at 400 Hz) sit on a four-cylinder's firing tone near 7000 rpm, so the firing line falls 5 dB under
+  its 4th harmonic there (inline4 6700 rpm: −2.9 → −7.8 dB re the strongest firing harmonic).
+  A box too narrow for its lining (air ≤ pipe) stays a packed round pipe of the rule's volume:
+  widening it to 41.7 mm of packing grew the single's centre box 3.6× (wind regress).
+- **vw-sdi's wind regress is relative (2026-12-02)**: its 2–8 kHz level is the same as main's to
+  0.1 dB at every held speed; the rear chamber takes 1–2 dB of the total at 2400–3800 rpm, so the
+  residual reads higher against it.

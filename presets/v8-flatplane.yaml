@@ -95,13 +95,10 @@ engine:
     merge: null
     branch_bypass:
       closed:
-      - kind: chamber
+      - kind: three_chamber
         length_m: 0.45
         diameter_m: 0.2522
-        port_diameter_m: 0.065
-        port_offset_m: 0.0519
-        lining_m: 0.0417
-        packing_resistivity: 16000.0
+        pipe_diameter_m: 0.065
       open:
       - kind: pipe
         length_m: 0.45

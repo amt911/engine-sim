@@ -86,13 +86,10 @@ engine:
     - kind: pipe
       length_m: 0.8
       diameter_m: 0.06
-    - kind: chamber
+    - kind: three_chamber
       length_m: 0.45
       diameter_m: 0.2982
-      port_diameter_m: 0.06
-      port_offset_m: 0.0674
-      lining_m: 0.0417
-      packing_resistivity: 16000.0
+      pipe_diameter_m: 0.06
     - kind: pipe
       length_m: 0.3
       diameter_m: 0.06

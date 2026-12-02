@@ -99,7 +99,7 @@ pub(crate) fn fibre(f: f64, r: f64, z0: f64, k0: f64, rho0: f64) -> (C, C) {
 }
 
 /// Solve `m·x = b` in place by Gaussian elimination with partial pivoting; None if singular.
-fn solve(mut m: Vec<Vec<C>>, mut b: Vec<C>) -> Option<Vec<C>> {
+pub(crate) fn solve(mut m: Vec<Vec<C>>, mut b: Vec<C>) -> Option<Vec<C>> {
     let n = b.len();
     for col in 0..n {
         let p = (col..n).max_by(|&a, &c| m[a][col].norm().total_cmp(&m[c][col].norm()))?;

@@ -23,6 +23,7 @@ pub mod layout;
 pub mod lining;
 pub mod listener;
 pub mod mechanical;
+pub mod muffler3d;
 pub mod narrow_tube;
 pub mod pipe_heat;
 pub mod rolling_noise;

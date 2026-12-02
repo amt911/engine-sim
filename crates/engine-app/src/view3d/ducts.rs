@@ -76,6 +76,11 @@ fn chain(segments: &[Segment], start: Vec3, out: &mut Vec<Instance>) -> (Vec3, f
                 length_m,
                 diameter_m,
                 ..
+            }
+            | Segment::ThreeChamber {
+                length_m,
+                diameter_m,
+                ..
             } => (Part::Silencer, SILENCER, length_m, diameter_m),
             Segment::Catalyst {
                 length_m,
