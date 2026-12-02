@@ -97,6 +97,7 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                             length_m,
                             diameter_m,
                             tube_diameter_m,
+                            lining_m,
                             ..
                         } => {
                             mm(ui, length_m, 50.0..=1200.0, "length");
@@ -107,6 +108,7 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                                 0.0..=150.0,
                                 "packed tube Ø (0 = empty)",
                             );
+                            mm(ui, lining_m, 0.0..=150.0, "lining (0 = packed through)");
                         }
                         Segment::Catalyst {
                             length_m,
@@ -185,6 +187,7 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                         tube_diameter_m: bore,
                         packing_resistivity: 16_000.0,
                         packing_porosity: 0.95,
+                        lining_m: 0.0,
                     });
                 }
                 if ui.button("Add catalyst").clicked() {
@@ -1152,6 +1155,24 @@ mod tests {
         let x = &h.state().def.exhaust;
         assert!(!x.after_collector.is_empty());
         assert_eq!(x.after_collector, x.path());
+    }
+
+    #[test]
+    fn a_silencers_lining_is_edited_on_its_segment() {
+        use engine_core::exhaust::Segment;
+        // the inline-4's rear road box (#6: pipe, catalyst, pipe, box, pipe, box) is lined
+        // 41.7 mm deep; its slider deepens it
+        let mut h = harness(EngineDef::inline4());
+        let lining = |h: &Harness<'static, UiState>| match h.state().def.exhaust.after_collector[5]
+        {
+            Segment::Muffler { lining_m, .. } => lining_m,
+            ref s => panic!("{s:?}"),
+        };
+        let l0 = lining(&h);
+        assert!((l0 - 0.0417).abs() < 1e-9, "{l0}");
+        nudge(&mut h, "#6 lining (0 = packed through) (mm)");
+        assert!(lining(&h) > l0);
+        assert!(h.state().engine_dirty);
     }
 
     #[test]

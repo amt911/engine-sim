@@ -1061,6 +1061,7 @@ impl EngineDef {
                                 tube_diameter_m: 0.0,
                                 packing_resistivity: 0.0,
                                 packing_porosity: 1.0,
+                                lining_m: 0.0,
                             },
                             Segment::Pipe {
                                 length_m: 0.30,
@@ -1072,6 +1073,7 @@ impl EngineDef {
                                 tube_diameter_m: 0.0,
                                 packing_resistivity: 0.0,
                                 packing_porosity: 1.0,
+                                lining_m: 0.0,
                             },
                             Segment::Pipe {
                                 length_m: 0.55,
@@ -1083,6 +1085,7 @@ impl EngineDef {
                                 tube_diameter_m: 0.0,
                                 packing_resistivity: 0.0,
                                 packing_porosity: 1.0,
+                                lining_m: 0.0,
                             },
                             Segment::Pipe {
                                 length_m: 0.30,
@@ -1135,6 +1138,7 @@ impl EngineDef {
                                     tube_diameter_m: 0.080,
                                     packing_resistivity: 16_000.0,
                                     packing_porosity: 0.95,
+                                    lining_m: 0.0,
                                 },
                                 Segment::Pipe {
                                     length_m: 0.225,
@@ -4717,10 +4721,10 @@ mod tests {
 
     #[test]
     fn every_road_car_carries_a_catalyst_and_silencers_packed_as_measured() {
-        // a road car has a catalyst and silencers lined 41.7 mm deep (`road_exhaust`: the median
-        // of six measured automotive silencers) round an airway no narrower than its own pipe,
-        // whoever drew the car, a box behind a bank's bypass valve with them; the LFA keeps its
-        // drawn valved silencer and the bridge-port race engine its open pipe
+        // a road car has a catalyst and silencers on its own pipe, packed 41.7 mm deep against
+        // their shells (`road_exhaust`: the median of six measured automotive silencers), whoever
+        // drew the car, a box behind a bank's bypass valve with them; the LFA keeps its drawn
+        // valved silencer and the bridge-port race engine its open pipe
         use crate::exhaust::Segment;
         let road = [
             EngineDef::single(),
@@ -4756,23 +4760,21 @@ mod tests {
                 .sum();
             assert_eq!(cats, 1, "{}: {cats} catalysts", d.name);
             assert!(volume > 0.0, "{}: no silencer", d.name);
-            // their airways no narrower than the car's own pipe, the packing 41.7 mm deep round
+            // their tubes the car's own pipe, the packing 41.7 mm deep: lining the shell, or
+            // filling a can no wider than it needs
             for s in &path {
                 if let Segment::Muffler {
                     diameter_m,
                     tube_diameter_m,
+                    lining_m,
                     ..
                 } = s
                 {
-                    assert!(
-                        *tube_diameter_m >= d.exhaust.tail_diameter_m,
-                        "{}: airway {tube_diameter_m} m",
-                        d.name
-                    );
+                    assert_eq!(*tube_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
                     let depth = 0.5 * (diameter_m - tube_diameter_m);
                     assert!(
-                        (depth - 0.0417).abs() < 1e-4,
-                        "{}: packed {depth} m",
+                        (lining_m - 0.0417).abs() < 1e-9 && depth >= 0.0417 - 1e-4,
+                        "{}: lined {lining_m} m in {depth} m",
                         d.name
                     );
                 }
@@ -4798,6 +4800,7 @@ mod tests {
             tube_diameter_m: 0.05,
             packing_resistivity: 16_000.0,
             packing_porosity: 0.95,
+            lining_m: 0.0,
         }];
         def.exhaust.merge = None;
         let mut old = Engine::new(def.clone(), 1500.0, 1);
@@ -10953,6 +10956,7 @@ mod tests {
                 tube_diameter_m: 0.0,
                 packing_resistivity: 0.0,
                 packing_porosity: 1.0,
+                lining_m: 0.0,
             });
         let want = crate::exhaust::expansion_sites(&d.exhaust, 4).len();
         let mut e = Engine::new(d, 3000.0, 1);
