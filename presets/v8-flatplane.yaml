@@ -97,8 +97,8 @@ engine:
       closed:
       - kind: muffler
         length_m: 0.45
-        diameter_m: 0.1484
-        tube_diameter_m: 0.065
+        diameter_m: 0.2522
+        tube_diameter_m: 0.1688
         packing_resistivity: 16000.0
         packing_porosity: 0.95
       open:

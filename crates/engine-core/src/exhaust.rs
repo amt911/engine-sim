@@ -608,15 +608,16 @@ pub enum Segment {
 /// A road car's exhaust after one collector, from sizing rules rather than one car's drawings
 /// (every road preset without a drawn silencer carries it, `EngineDef::with_road_exhaust`):
 /// a close-coupled catalyst of about the swept volume (standard 400 cpsi / 0.165 mm substrate)
-/// and two straight-through silencers packed [`PACKING_DEPTH_M`] deep round the car's own pipe,
-/// a centre one 0.35 m long and a rear one 0.45 m, joined by `pipe_d` pipes. `swept_m3` is this
-/// branch's share.
+/// and two silencers holding ten swept volumes between them (a rule of thumb for a muffler's
+/// whole volume), a centre one of 2 swept volumes 0.35 m long and a rear one of 8 swept volumes
+/// 0.45 m long, each lined with [`PACKING_DEPTH_M`] of packing (`road_silencer`), joined by
+/// `pipe_d` pipes. `swept_m3` is this branch's share.
 pub fn road_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
     let pipe = |length_m: f64| Segment::Pipe {
         length_m,
         diameter_m: pipe_d,
     };
-    let silencer = |length_m: f64| road_silencer(length_m, pipe_d);
+    let silencer = |volume: f64, length_m: f64| road_silencer(volume, length_m, pipe_d);
     let cat = close_coupled_catalyst(swept_m3, pipe_d);
     // the converter's cones sit in the line: they take their length from the pipes either side
     let c = cones_of(&cat);
@@ -624,15 +625,16 @@ pub fn road_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
         pipe(tenth_mm(0.4 - c)),
         cat,
         pipe(tenth_mm(1.0 - c)),
-        silencer(0.35),
+        silencer(2.0 * swept_m3, 0.35),
         pipe(0.8),
-        silencer(0.45),
+        silencer(8.0 * swept_m3, 0.45),
         pipe(0.3),
     ]
 }
 
 /// [`road_exhaust`] on a mid-engined car: no room for a centre box between the engine and the
-/// tail, so only the rear box, a short connector pipe (0.5 m, ESTIMATE) behind the catalyst. The Ferrari 458's exhaust parts are its right and left
+/// tail, so only the rear box, holding the rule's whole ten swept volumes, a short connector
+/// pipe (0.5 m, ESTIMATE) behind the catalyst. The Ferrari 458's exhaust parts are its right and left
 /// catalysts, connector pipes and rear silencers (Eurospares, 458 Speciale and Spider exhaust
 /// system diagrams, group 0016).
 pub fn mid_engine_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
@@ -646,7 +648,7 @@ pub fn mid_engine_exhaust(swept_m3: f64, pipe_d: f64) -> Vec<Segment> {
         pipe(tenth_mm(0.4 - c)),
         cat,
         pipe(tenth_mm(0.5 - c)),
-        road_silencer(0.45, pipe_d),
+        road_silencer(10.0 * swept_m3, 0.45, pipe_d),
         pipe(0.3),
     ]
 }
@@ -666,17 +668,25 @@ pub fn cones_of(seg: &Segment) -> f64 {
 /// ten swept volumes (a rule of thumb for a muffler's whole volume, chambers and all) the packing
 /// stood 81–94 mm deep, and took 16 / 33 / 50 dB at 200 / 500 / 1000 Hz where those silencers
 /// take 3–5 / 10 / 22: the production 4-cylinder's 2nd order at 6000 rpm read 5 dB under Davies
-/// & Holland's (`a_production_exhaust_keeps_the_second_order_of_davies_at_6000`), 2 dB over
-/// with this.
+/// & Holland's (`a_production_exhaust_keeps_the_second_order_of_davies_at_6000`). Packed this
+/// deep round the pipe in a can of no more than the packing, the boxes lost the rule's volume
+/// and with it the low orders' loss at low speed: the full-load level stopped building with
+/// speed (K20A +2.1, EJ25 +2.3, Renesis −1.4 dB(A)/octave against ≥ 3, 2026-12-02).
 pub const PACKING_DEPTH_M: f64 = 0.0417;
 
-/// A straight-through silencer `length_m` long on a `pipe_d` pipe, packed [`PACKING_DEPTH_M`]
-/// deep round it.
-fn road_silencer(length_m: f64, pipe_d: f64) -> Segment {
+/// A road silencer holding `volume` over `length_m` on a `pipe_d` pipe: a can of that volume
+/// lined at its wall with [`PACKING_DEPTH_M`] of packing behind a perforated liner, the gas
+/// crossing the open airway inside it, which steps out from the pipe and back (an expansion
+/// chamber's reactive loss on the low orders, the packing's on the highs; the 2D model takes
+/// the liner as its perforated tube). A can too narrow for that airway to be wider than the
+/// pipe is packed round the pipe itself, the can as wide as the packing needs. ESTIMATE: the
+/// split of the rule's volume between an open chamber and its lining is no one car's drawing.
+fn road_silencer(volume: f64, length_m: f64, pipe_d: f64) -> Segment {
+    let liner = (shell(volume, length_m) - 2.0 * PACKING_DEPTH_M).max(pipe_d);
     Segment::Muffler {
         length_m,
-        diameter_m: tenth_mm(pipe_d + 2.0 * PACKING_DEPTH_M),
-        tube_diameter_m: pipe_d,
+        diameter_m: tenth_mm(liner + 2.0 * PACKING_DEPTH_M),
+        tube_diameter_m: tenth_mm(liner),
         packing_resistivity: default_resistivity(),
         packing_porosity: default_porosity(),
     }
@@ -2926,8 +2936,8 @@ pub(crate) mod tests {
     fn the_lfa_sites_by_hand() {
         // presets/lfa-v10.yaml: banks 1–5 and 6–10, primaries 42 mm into 65 mm collectors
         // (2.4×), each into a 153.4 mm catalyst, its 70 mm pipe into the shared 85 mm duct
-        // ((85/70)² = 1.47 < 1.5: no expansion site), one merged exit of 103.9 mm. The bypass
-        // silencer's chambers are not sites (this plan's ruling).
+        // ((85/70)² = 1.47 < 1.5: no expansion site), one merged exit of three 80 mm tips, 80·√3 =
+        // 138.6 mm. The bypass silencer's chambers are not sites (this plan's ruling).
         let ex = crate::engine::EngineDef::lfa_v10().exhaust;
         let got = expansion_sites(&ex, 10);
         let collectors = got
@@ -2945,7 +2955,7 @@ pub(crate) mod tests {
         let exits: Vec<_> = got.iter().filter(|s| s.at == SiteAt::Exit).collect();
         assert_eq!(exits.len(), 1);
         assert_eq!(exits[0].branch, None);
-        assert!((exits[0].d_jet - 0.103_923_048_454_132_62).abs() < 1e-12);
+        assert!((exits[0].d_jet - 0.138_564_064_605_510_2).abs() < 1e-12);
         // the second bank's collector sites carry cylinders 6–10 (indices 5–9)
         assert_eq!(got[6].at, SiteAt::Collector { primary: 5 });
         assert_eq!(got[6].branch, Some(1));
@@ -4077,22 +4087,34 @@ pub(crate) mod tests {
 
     #[test]
     fn a_road_exhaust_follows_its_sizing_rules() {
-        // 2.0 L in one branch, 50 mm pipes: catalyst of 2.0 L over 0.13 m → Ø 0.1400 m; two
-        // straight-through silencers packed 41.7 mm deep round the pipe: Ø 0.05 + 2·0.0417 =
-        // 0.1334 m, the centre one 0.35 m long, the rear 0.45 m
+        // 2.0 L in one branch, 50 mm pipes: catalyst of 2.0 L over 0.13 m → Ø 0.1400 m. The
+        // centre box, 2 swept volumes (4.0 L) over 0.35 m, is a Ø 0.1206 m can: too narrow for
+        // 41.7 mm of packing round an open airway wider than the pipe, so the packing goes
+        // round the pipe itself, Ø 0.05 + 2·0.0417 = 0.1334 m. The rear box, 8 swept volumes
+        // (16 L) over 0.45 m, is a Ø 0.2128 m can, lined 41.7 mm deep: an open airway of
+        // Ø 0.2128 − 0.0834 = 0.1294 m
         let path = road_exhaust(2.0e-3, 0.05);
-        let diameters: Vec<f64> = path
+        let diameters: Vec<(f64, f64)> = path
             .iter()
-            .filter_map(|s| match s {
-                Segment::Catalyst { diameter_m, .. } | Segment::Muffler { diameter_m, .. } => {
-                    Some(*diameter_m)
-                }
+            .filter_map(|s| match *s {
+                Segment::Catalyst { diameter_m, .. } => Some((diameter_m, 0.0)),
+                Segment::Muffler {
+                    diameter_m,
+                    tube_diameter_m,
+                    ..
+                } => Some((diameter_m, tube_diameter_m)),
                 _ => None,
             })
             .collect();
         assert_eq!(diameters.len(), 3);
-        for (got, want) in diameters.iter().zip([0.1400, 0.1334, 0.1334]) {
-            assert!((got - want).abs() < 5e-4, "{got} vs {want}");
+        for (got, want) in diameters
+            .iter()
+            .zip([(0.1400, 0.0), (0.1334, 0.05), (0.2128, 0.1294)])
+        {
+            assert!(
+                (got.0 - want.0).abs() < 5e-4 && (got.1 - want.1).abs() < 5e-4,
+                "{got:?} vs {want:?}"
+            );
         }
         assert!(
             matches!(path.last(), Some(Segment::Pipe { diameter_m, .. }) if *diameter_m == 0.05)
@@ -4172,8 +4194,9 @@ pub(crate) mod tests {
     #[test]
     fn a_mid_engined_exhaust_has_only_the_rear_box() {
         // 2.0 L in one branch, 50 mm pipes: catalyst Ø 0.1400 m as on the road exhaust; one rear
-        // box, the road exhaust's rear silencer (0.45 m, Ø 0.1334 m); 0.4 m to the brick, 0.5 m
-        // on to the box, each less one 0.0576 m cone (0.045/tan 38°), 0.3 m of tail
+        // box holding the rule's whole 10 swept volumes (20 L) over 0.45 m: a Ø 0.2379 m can
+        // lined 41.7 mm deep round an open airway of Ø 0.2379 − 0.0834 = 0.1545 m; 0.4 m to the
+        // brick, 0.5 m on to the box, each less one 0.0576 m cone (0.045/tan 38°), 0.3 m of tail
         let pipe = |length_m: f64| Segment::Pipe {
             length_m,
             diameter_m: 0.05,
@@ -4195,8 +4218,9 @@ pub(crate) mod tests {
         else {
             panic!("{:?}", path[3]);
         };
-        assert_eq!((length_m, tube_diameter_m), (0.45, 0.05));
-        assert!((diameter_m - 0.1334).abs() < 5e-4, "{diameter_m}");
+        assert_eq!(length_m, 0.45);
+        assert!((tube_diameter_m - 0.1545).abs() < 5e-4, "{tube_diameter_m}");
+        assert!((diameter_m - 0.2379).abs() < 5e-4, "{diameter_m}");
         assert_eq!(path[4], pipe(0.3));
     }
 

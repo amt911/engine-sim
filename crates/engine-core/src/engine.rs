@@ -1050,8 +1050,8 @@ impl EngineDef {
                         length_m: 0.15625,
                         diameter_m: 0.085,
                     }],
-                    // three tips of 60 mm bore inside the 105 mm trims: their area as one
-                    outlet_diameter_m: 0.060 * 3f64.sqrt(),
+                    // three tips of 80 mm bore inside the 105 mm trims: their area as one
+                    outlet_diameter_m: 0.080 * 3f64.sqrt(),
                     bypass: Some(crate::exhaust::Bypass {
                         closed: vec![
                             // inlet chamber (28)
@@ -1094,7 +1094,7 @@ impl EngineDef {
                             diameter_m: 0.085,
                         }],
                         // final chamber (30): a sphere of ≈ 0.30 m (ESTIMATE, the patent's Fig. 1
-                        // against the 60 mm tips) as a cylinder of its volume
+                        // against tips of 60 mm, the bore first estimated) as a cylinder of its volume
                         // carried as its published loss (JP 2008-169751 A, Fig. 6), which no 1D
                         // chamber gives (`Segment::Measured`)
                         tips: vec![Segment::Measured {
@@ -1112,28 +1112,33 @@ impl EngineDef {
                             ],
                         }],
                         // L₁ = 0.08 m above, L₂ = 0.23 m below (Fig. 1's proportion, ≈ 2.9·L₁;
-                        // the claim: L₂ ≥ 2·L₁), 60 mm bores; the lower one packed along its
-                        // part inside the final chamber (56, 58: about half of it in Fig. 1)
+                        // the claim: L₂ ≥ 2·L₁); the lower one packed along its part inside the
+                        // final chamber (56, 58: about half of it in Fig. 1), 20 mm of wool. The
+                        // bores: 80 mm (ESTIMATE inside the 105 mm trims, fitted within the range
+                        // the user approved, 55–80 mm, 2026-12-02): with the catalysts' cones the
+                        // 60 mm bores read the real car's orders 11.7 dB RMS off (the ratchet:
+                        // 11.0), 80 mm 10.6, 75 mm 10.9; no primary length in 0.6–0.9 m brought
+                        // 60 mm under 11.7
                         outlets: vec![
                             vec![Segment::Pipe {
                                 length_m: 0.13,
-                                diameter_m: 0.060,
+                                diameter_m: 0.080,
                             }],
                             vec![Segment::Pipe {
                                 length_m: 0.13,
-                                diameter_m: 0.060,
+                                diameter_m: 0.080,
                             }],
                             vec![
                                 Segment::Muffler {
                                     length_m: 0.12,
-                                    diameter_m: 0.10,
-                                    tube_diameter_m: 0.060,
+                                    diameter_m: 0.12,
+                                    tube_diameter_m: 0.080,
                                     packing_resistivity: 16_000.0,
                                     packing_porosity: 0.95,
                                 },
                                 Segment::Pipe {
                                     length_m: 0.225,
-                                    diameter_m: 0.060,
+                                    diameter_m: 0.080,
                                 },
                             ],
                         ],
@@ -4712,10 +4717,10 @@ mod tests {
 
     #[test]
     fn every_road_car_carries_a_catalyst_and_silencers_packed_as_measured() {
-        // a road car has a catalyst and straight-through silencers packed 41.7 mm deep round its
-        // own pipe (`road_exhaust`: the median of six measured automotive silencers), whoever
-        // drew the car, a box behind a bank's bypass valve with them; the LFA keeps its drawn
-        // valved silencer and the bridge-port race engine its open pipe
+        // a road car has a catalyst and silencers lined 41.7 mm deep (`road_exhaust`: the median
+        // of six measured automotive silencers) round an airway no narrower than its own pipe,
+        // whoever drew the car, a box behind a bank's bypass valve with them; the LFA keeps its
+        // drawn valved silencer and the bridge-port race engine its open pipe
         use crate::exhaust::Segment;
         let road = [
             EngineDef::single(),
@@ -4751,7 +4756,7 @@ mod tests {
                 .sum();
             assert_eq!(cats, 1, "{}: {cats} catalysts", d.name);
             assert!(volume > 0.0, "{}: no silencer", d.name);
-            // their tubes are the car's own pipe, the packing 41.7 mm deep round it
+            // their airways no narrower than the car's own pipe, the packing 41.7 mm deep round
             for s in &path {
                 if let Segment::Muffler {
                     diameter_m,
@@ -4759,7 +4764,11 @@ mod tests {
                     ..
                 } = s
                 {
-                    assert_eq!(*tube_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
+                    assert!(
+                        *tube_diameter_m >= d.exhaust.tail_diameter_m,
+                        "{}: airway {tube_diameter_m} m",
+                        d.name
+                    );
                     let depth = 0.5 * (diameter_m - tube_diameter_m);
                     assert!(
                         (depth - 0.0417).abs() < 1e-4,

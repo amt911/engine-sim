@@ -958,3 +958,26 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   valve jets −37.2; all off −42. The bridge-port 13B's wind is inside its own recordings
   (held 6–9 krpm −6 … −9 against six dyno pulls −5 … −21, median ≈ −11): its broadband is the
   steepened, jittered blowdown (steepening off: −7.5 → −22 dB floor, and the total +12.6 dB).
+- **Road silencers hold the rule's volume, lined as measured (2026-12-02, `feat/per-bank-bypass`)**:
+  packed 41.7 mm round the pipe in a can no bigger than the packing, the road boxes lost the rule's
+  ten swept volumes and with them the low orders' loss at low speed: full-load dB(A) at the
+  listener rose at the bottom of the range (K20A 4200 rpm +2.6, EJ25 3100 rpm +6.2, Renesis
+  4500 rpm +9.6) and stayed at the top, so the crescendo fell under 3 dB(A)/octave (K20A +2.1,
+  EJ25 +2.3, Renesis −1.4). The box now keeps its rule volume (centre 2, rear 8 swept volumes; a
+  mid-engined rear box all 10) as a can lined 41.7 mm deep at its wall round an open airway
+  (`road_silencer`); a can too narrow for an airway wider than the pipe packs round the pipe.
+  physgate then passes whole on all three (crescendo K20A +5.0, EJ25 +6.4, Renesis +8.0), the
+  low-speed levels back to main's, the K20A's firing order at 8100 rpm 5 dB above the packed
+  boxes'. What sets the K20A's full-load level is not its firing order (it falls 18 dB from 4200
+  to 8100 rpm) but the rest between the first four firing harmonics (`scratch-refs/rot/py/orders.py`).
+- **The LFA's tips refit to 80 mm (2026-12-02)**: with the catalysts' cones the LFA's orders read
+  11.7 dB RMS off the real car's (ratchet 11.0). Grid within the user's approved ranges
+  (`scratch-refs/rot/lfafit`): primaries 0.60–0.90 m at 60 mm tips 11.7–15.4 (0.80 best); tips at
+  0.80 m: 55 mm 12.2, 60 11.7, 70 11.1, 75 10.9, 80 10.6 (the lower tip's wool kept 20 mm deep).
+  Adopted 80 mm, primaries unchanged.
+- **The flat-plane V8's lift-off burst is the FV exhaust's own gas dynamics (2026-12-02)**: the drive
+  render's +2.7 dB(A) at 7.55–7.70 s (lift at 7.5 s) stays with the intake, the mechanical
+  sources, the free jet, the valve jets or the duct flow off (each ±0.3 dB) and with the bypass
+  valve held open (longer: it is the valve's closing that ends it). Against the pull it carries
+  +1…+4 dB at 250 Hz–2 kHz and +7…+8 dB at 4–8 kHz. Lifting from the limiter, motoring at
+  25–35 kPa reads only ~2 dB under firing (unweighted), at 100 kPa ~7 dB under.
