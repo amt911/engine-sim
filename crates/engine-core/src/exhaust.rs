@@ -678,20 +678,23 @@ pub fn cones_of(seg: &Segment) -> f64 {
 pub const PACKING_DEPTH_M: f64 = 0.0417;
 
 /// A road silencer holding `volume` over `length_m` on a `pipe_d` pipe: a can of that volume
-/// with the car's pipe running through it perforated, its wall lined [`PACKING_DEPTH_M`] deep,
-/// air between the lining and the pipe (a combination muffler, Munjal, *Acoustics of Ducts and
-/// Mufflers*, 2nd ed., §4.7.3: the air gap's volume reacts on the low orders through the
-/// perforate, the lining takes the highs, and the gas keeps to the pipe, no line of sight across
-/// an open can). A can too narrow for an air gap is packed through, as wide as the packing needs.
-/// ESTIMATE: the rule's volume shaped as one such can is no one car's drawing.
+/// lined at its wall with [`PACKING_DEPTH_M`] of packing behind a perforated liner, the gas
+/// crossing the open airway inside it, which steps out from the pipe and back (an expansion
+/// chamber's reactive loss on the low orders, the packing's on the highs; the 2D model takes
+/// the liner as its perforated tube). A can too narrow for that airway to be wider than the
+/// pipe is packed round the pipe itself, the can as wide as the packing needs. ESTIMATE: the
+/// split of the rule's volume between an open chamber and its lining is no one car's drawing.
+/// The car's pipe carried through the can instead, the lining behind an air gap (`lining_m`,
+/// a combination muffler), passed more of the steepened blowdown's treble (2026-12-02).
 fn road_silencer(volume: f64, length_m: f64, pipe_d: f64) -> Segment {
+    let liner = (shell(volume, length_m) - 2.0 * PACKING_DEPTH_M).max(pipe_d);
     Segment::Muffler {
         length_m,
-        diameter_m: shell(volume, length_m).max(tenth_mm(pipe_d + 2.0 * PACKING_DEPTH_M)),
-        tube_diameter_m: pipe_d,
+        diameter_m: tenth_mm(liner + 2.0 * PACKING_DEPTH_M),
+        tube_diameter_m: tenth_mm(liner),
         packing_resistivity: default_resistivity(),
         packing_porosity: default_porosity(),
-        lining_m: PACKING_DEPTH_M,
+        lining_m: 0.0,
     }
 }
 
@@ -4104,34 +4107,31 @@ pub(crate) mod tests {
     #[test]
     fn a_road_exhaust_follows_its_sizing_rules() {
         // 2.0 L in one branch, 50 mm pipes: catalyst of 2.0 L over 0.13 m → Ø 0.1400 m. The
-        // centre box, 2 swept volumes (4.0 L) over 0.35 m, would be a Ø 0.1206 m can: too narrow
-        // for an air gap inside 41.7 mm of lining round a 50 mm pipe, so packed through, as wide
-        // as the packing needs, Ø 0.05 + 2·0.0417 = 0.1334 m. The rear box, 8 swept volumes
-        // (16 L) over 0.45 m, is a Ø 0.2128 m can; both carry the 50 mm pipe, lined 41.7 mm
+        // centre box, 2 swept volumes (4.0 L) over 0.35 m, is a Ø 0.1206 m can: too narrow for
+        // 41.7 mm of packing round an open airway wider than the pipe, so the packing goes
+        // round the pipe itself, Ø 0.05 + 2·0.0417 = 0.1334 m. The rear box, 8 swept volumes
+        // (16 L) over 0.45 m, is a Ø 0.2128 m can, lined 41.7 mm deep: an open airway of
+        // Ø 0.2128 − 0.0834 = 0.1294 m
         let path = road_exhaust(2.0e-3, 0.05);
-        let diameters: Vec<(f64, f64, f64)> = path
+        let diameters: Vec<(f64, f64)> = path
             .iter()
             .filter_map(|s| match *s {
-                Segment::Catalyst { diameter_m, .. } => Some((diameter_m, 0.0, 0.0)),
+                Segment::Catalyst { diameter_m, .. } => Some((diameter_m, 0.0)),
                 Segment::Muffler {
                     diameter_m,
                     tube_diameter_m,
-                    lining_m,
                     ..
-                } => Some((diameter_m, tube_diameter_m, lining_m)),
+                } => Some((diameter_m, tube_diameter_m)),
                 _ => None,
             })
             .collect();
         assert_eq!(diameters.len(), 3);
-        for (got, want) in diameters.iter().zip([
-            (0.1400, 0.0, 0.0),
-            (0.1334, 0.05, 0.0417),
-            (0.2128, 0.05, 0.0417),
-        ]) {
+        for (got, want) in diameters
+            .iter()
+            .zip([(0.1400, 0.0), (0.1334, 0.05), (0.2128, 0.1294)])
+        {
             assert!(
-                (got.0 - want.0).abs() < 5e-4
-                    && (got.1 - want.1).abs() < 5e-4
-                    && (got.2 - want.2).abs() < 5e-5,
+                (got.0 - want.0).abs() < 5e-4 && (got.1 - want.1).abs() < 5e-4,
                 "{got:?} vs {want:?}"
             );
         }
@@ -4253,8 +4253,8 @@ pub(crate) mod tests {
     #[test]
     fn a_mid_engined_exhaust_has_only_the_rear_box() {
         // 2.0 L in one branch, 50 mm pipes: catalyst Ø 0.1400 m as on the road exhaust; one rear
-        // box holding the rule's whole 10 swept volumes (20 L) over 0.45 m: a Ø 0.2379 m can on
-        // the 50 mm pipe, lined 41.7 mm deep at its wall; 0.4 m to the
+        // box holding the rule's whole 10 swept volumes (20 L) over 0.45 m: a Ø 0.2379 m can
+        // lined 41.7 mm deep round an open airway of Ø 0.2379 − 0.0834 = 0.1545 m; 0.4 m to the
         // brick, 0.5 m on to the box, each less one 0.0576 m cone (0.045/tan 38°), 0.3 m of tail
         let pipe = |length_m: f64| Segment::Pipe {
             length_m,
@@ -4278,7 +4278,8 @@ pub(crate) mod tests {
         else {
             panic!("{:?}", path[3]);
         };
-        assert_eq!((length_m, tube_diameter_m, lining_m), (0.45, 0.05, 0.0417));
+        assert_eq!((length_m, lining_m), (0.45, 0.0));
+        assert!((tube_diameter_m - 0.1545).abs() < 5e-4, "{tube_diameter_m}");
         assert!((diameter_m - 0.2379).abs() < 5e-4, "{diameter_m}");
         assert_eq!(path[4], pipe(0.3));
     }

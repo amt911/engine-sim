@@ -79,20 +79,20 @@ engine:
     - kind: muffler
       length_m: 0.35
       diameter_m: 0.1691
-      tube_diameter_m: 0.06
+      tube_diameter_m: 0.0857
       packing_resistivity: 16000.0
       packing_porosity: 0.95
-      lining_m: 0.0417
+      lining_m: 0.0
     - kind: pipe
       length_m: 0.8
       diameter_m: 0.06
     - kind: muffler
       length_m: 0.45
       diameter_m: 0.2982
-      tube_diameter_m: 0.06
+      tube_diameter_m: 0.2148
       packing_resistivity: 16000.0
       packing_porosity: 0.95
-      lining_m: 0.0417
+      lining_m: 0.0
     - kind: pipe
       length_m: 0.3
       diameter_m: 0.06

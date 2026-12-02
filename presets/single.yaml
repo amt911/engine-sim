@@ -67,7 +67,7 @@ engine:
       tube_diameter_m: 0.045
       packing_resistivity: 16000.0
       packing_porosity: 0.95
-      lining_m: 0.0417
+      lining_m: 0.0
     - kind: pipe
       length_m: 0.8
       diameter_m: 0.045
@@ -77,7 +77,7 @@ engine:
       tube_diameter_m: 0.045
       packing_resistivity: 16000.0
       packing_porosity: 0.95
-      lining_m: 0.0417
+      lining_m: 0.0
     - kind: pipe
       length_m: 0.3
       diameter_m: 0.045

@@ -4721,10 +4721,10 @@ mod tests {
 
     #[test]
     fn every_road_car_carries_a_catalyst_and_silencers_packed_as_measured() {
-        // a road car has a catalyst and silencers on its own pipe, packed 41.7 mm deep against
-        // their shells (`road_exhaust`: the median of six measured automotive silencers), whoever
-        // drew the car, a box behind a bank's bypass valve with them; the LFA keeps its drawn
-        // valved silencer and the bridge-port race engine its open pipe
+        // a road car has a catalyst and silencers lined 41.7 mm deep (`road_exhaust`: the median
+        // of six measured automotive silencers) round an airway no narrower than its own pipe,
+        // whoever drew the car, a box behind a bank's bypass valve with them; the LFA keeps its
+        // drawn valved silencer and the bridge-port race engine its open pipe
         use crate::exhaust::Segment;
         let road = [
             EngineDef::single(),
@@ -4760,21 +4760,23 @@ mod tests {
                 .sum();
             assert_eq!(cats, 1, "{}: {cats} catalysts", d.name);
             assert!(volume > 0.0, "{}: no silencer", d.name);
-            // their tubes the car's own pipe, the packing 41.7 mm deep: lining the shell, or
-            // filling a can no wider than it needs
+            // their airways no narrower than the car's own pipe, the packing 41.7 mm deep round
             for s in &path {
                 if let Segment::Muffler {
                     diameter_m,
                     tube_diameter_m,
-                    lining_m,
                     ..
                 } = s
                 {
-                    assert_eq!(*tube_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
+                    assert!(
+                        *tube_diameter_m >= d.exhaust.tail_diameter_m,
+                        "{}: airway {tube_diameter_m} m",
+                        d.name
+                    );
                     let depth = 0.5 * (diameter_m - tube_diameter_m);
                     assert!(
-                        (lining_m - 0.0417).abs() < 1e-9 && depth >= 0.0417 - 1e-4,
-                        "{}: lined {lining_m} m in {depth} m",
+                        (depth - 0.0417).abs() < 1e-4,
+                        "{}: packed {depth} m",
                         d.name
                     );
                 }
@@ -11013,9 +11015,11 @@ mod tests {
 
     #[test]
     fn the_fv_engines_hiss_at_their_expansions_too() {
-        // the inner sites only (the open end is the free jet's, FINDINGS 2026-11-15): at 3000 rpm
-        // they read 0.9 mPa rms, under the 1 mPa that says they exist; at 6000 the flow is twice
-        // and U^4 sixteen times the power
+        // the inner sites only (the open end is the free jet's, FINDINGS 2026-11-15): they exist
+        // when they add over 0.5 mPa rms at 6000 rpm (0 with the source off). The threshold was
+        // 1 mPa under the fitted K = 2.5e-5; Nelson & Morfey's measured wake is quieter and the
+        // road boxes' lining takes its highs: 0.98 mPa through combination boxes, 2026-12-02
+        // (the user lowered it to 0.5 mPa that day)
         let heard = |gain: f64| {
             let mut d = EngineDef::inline4();
             d.exhaust.model = ExhaustModel::Fv;
@@ -11031,7 +11035,7 @@ mod tests {
         };
         let (m, r) = mean_rms_of_difference(&heard(1.0), &heard(0.0));
         assert!(
-            r > 1e-3 && m.abs() < 0.05 * r,
+            r > 5e-4 && m.abs() < 0.05 * r,
             "duct flow on FV: mean {m} rms {r} Pa"
         );
     }

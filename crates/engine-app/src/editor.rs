@@ -1160,8 +1160,8 @@ mod tests {
     #[test]
     fn a_silencers_lining_is_edited_on_its_segment() {
         use engine_core::exhaust::Segment;
-        // the inline-4's rear road box (#6: pipe, catalyst, pipe, box, pipe, box) is lined
-        // 41.7 mm deep; its slider deepens it
+        // the inline-4's rear road box (#6: pipe, catalyst, pipe, box, pipe, box) is packed
+        // through (no air gap); its slider lines the shell instead
         let mut h = harness(EngineDef::inline4());
         let lining = |h: &Harness<'static, UiState>| match h.state().def.exhaust.after_collector[5]
         {
@@ -1169,7 +1169,7 @@ mod tests {
             ref s => panic!("{s:?}"),
         };
         let l0 = lining(&h);
-        assert!((l0 - 0.0417).abs() < 1e-9, "{l0}");
+        assert_eq!(l0, 0.0);
         nudge(&mut h, "#6 lining (0 = packed through) (mm)");
         assert!(lining(&h) > l0);
         assert!(h.state().engine_dirty);
