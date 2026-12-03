@@ -121,7 +121,7 @@ engine:
       shell_area_m2: 0.0
       shell_resonance_hz: 0.0
     steepening: true
-    gas_temperature: false
+    gas_temperature: true
   intake:
     model: zero_d
     runner_length_m: 0.3

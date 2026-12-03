@@ -28,6 +28,11 @@ struct Branch {
     duct: Duct,
     /// The branch's own bypass silencer after the duct ([`ExhaustDef::branch_bypass`]).
     valved: Option<crate::exhaust::Valved>,
+    /// The collector's (length, diameter), m: its wall's size ([`ExhaustDef::gas_temperature`]).
+    collector_size: (f64, f64),
+    /// Speed of sound of the gas at the duct's near end, m/s: [`C_TAIL`] until the gas
+    /// temperature moves it.
+    near_c: f64,
     end: OpenEnd,
     /// The wave the collector sends into the duct at the last two pipe steps: the physics steps
     /// between get the straight line from the older to the newer, one pipe step late.
@@ -73,6 +78,15 @@ pub struct ExhaustFv {
     sites: Vec<crate::exhaust::ExpansionSite>,
     /// The flow noise of the expansions inside the designed paths ([`ExhaustFv::set_duct_flow`]).
     duct_flow: crate::exhaust::DuctFlow,
+    /// The gas's temperature along the pipes' walls ([`ExhaustDef::gas_temperature`]): it sets
+    /// the designed paths' speeds of sound, as on the waveguide exhaust.
+    heat: Option<crate::exhaust::Heat>,
+    /// Each primary's (length, diameter), m: its wall's size.
+    primary_sizes: Vec<(f64, f64)>,
+    /// Scratch for the walk (no allocation on the sim thread): each primary's outlet gas, K, and
+    /// each branch's (temperature K, mass flow kg/s) where it leaves its path.
+    heat_outs: Vec<f64>,
+    heat_tails: Vec<(f64, f64)>,
 }
 
 /// The node at a collector's far end between the FV collector (its last cell `inner`, area
@@ -388,6 +402,8 @@ impl ExhaustFv {
                         )
                     }),
                     end: OpenEnd::new(def.outlet_diameter(), dt),
+                    collector_size: (def.collector_length(bi), def.collector_diameter_m),
+                    near_c: C_TAIL,
                     sent: [0.0; 2],
                     arriving: 0.0,
                     turbine: None,
@@ -426,7 +442,24 @@ impl ExhaustFv {
             duct_flow: crate::exhaust::DuctFlow::new(def, cylinders),
             shared,
             merge_scratch: Default::default(),
+            heat: def.gas_temperature.then(crate::exhaust::Heat::default),
+            primary_sizes: (0..cylinders)
+                .map(|i| (def.primary_length(i), def.primary_diameter_m))
+                .collect(),
+            heat_outs: Vec::new(),
+            heat_tails: Vec::new(),
         }
+        .with_room_for_cold_gas()
+    }
+
+    /// With [`ExhaustDef::gas_temperature`], room in every designed path's pipe for gas down to
+    /// the air's temperature.
+    fn with_room_for_cold_gas(mut self) -> Self {
+        if self.heat.is_some() {
+            let c = crate::exhaust::coldest_sound_speed();
+            self.for_each_path_pipe(&mut |p| p.make_room(c));
+        }
+        self
     }
 
     /// The mass flow out of each branch's open end at the last step, kg/s (the designed path's
@@ -522,6 +555,9 @@ impl ExhaustFv {
     /// Advance one physics step: every `substeps` steps the FV pipes advance by `dt_fv`; the
     /// designed paths every step. Returns the radiated source summed over the tails.
     pub fn step(&mut self) -> f64 {
+        if let Some(h) = &mut self.heat {
+            h.tick();
+        }
         self.count += 1;
         self.vented = 0.0;
         if self.count >= self.substeps {
@@ -598,6 +634,82 @@ impl ExhaustFv {
     /// The paths' flow noise mix ([`ExhaustFv::set_duct_flow`]).
     pub fn duct_flow_gain(&self) -> f64 {
         self.duct_flow.gain()
+    }
+
+    /// Each cylinder's port outflow temperature, K ([`ExhaustDef::gas_temperature`]; ignored
+    /// without it), as on the waveguide ([`crate::exhaust::ExhaustNet::set_port_temperature`]).
+    pub fn set_port_temperature(&mut self, per_cylinder: &[f64]) {
+        if let Some(h) = &mut self.heat {
+            h.set_ports(per_cylinder);
+        }
+    }
+
+    /// Mean mass flows, kg/s, per cylinder and per branch, over the last cycle: the gas the
+    /// walls see ([`ExhaustDef::gas_temperature`]).
+    pub fn set_mean_flow(&mut self, per_cylinder: &[f64], per_branch: &[f64]) {
+        let Some(heat) = &mut self.heat else {
+            return;
+        };
+        // the walk of the waveguide's `update_gas`: the primaries' and collectors' walls cool the
+        // gas the finite volumes carry (their own temperature stays theirs), the designed paths'
+        // pipes take their gas's speed of sound
+        heat.begin_walk(self.dt);
+        let flow = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(0.0);
+        self.heat_outs.clear();
+        self.heat_tails.clear();
+        for (i, &size) in self.primary_sizes.iter().enumerate() {
+            let t = heat.port(i);
+            self.heat_outs
+                .push(heat.pass_bare(size, t, flow(per_cylinder, i)));
+        }
+        for (bi, b) in self.branches.iter_mut().enumerate() {
+            let m = flow(per_branch, bi);
+            let outs = &self.heat_outs;
+            let t = crate::exhaust::mixed(
+                b.members
+                    .iter()
+                    .map(|&i| (outs[i], flow(per_cylinder, i))),
+            );
+            let t = heat.pass_bare(b.collector_size, t, m);
+            let t_near = t;
+            let t = heat.duct(&mut b.duct, t, m);
+            if let Some(v) = &mut b.valved {
+                v.heat(heat, t, m);
+            }
+            b.near_c = b
+                .duct
+                .pipes_mut()
+                .first()
+                .map_or(crate::pipe_heat::sound_speed(t_near), |p| {
+                    p.gas_sound_speed()
+                });
+            self.heat_tails.push((t, m));
+        }
+        if let Some(sh) = &mut self.shared {
+            let m: f64 = per_branch.iter().sum();
+            sh.heat(heat, crate::exhaust::mixed(self.heat_tails.iter().copied()), m);
+        }
+    }
+
+    /// The speed of sound each pipe of the designed paths carries now, m/s, near end first: each
+    /// branch's duct and bypass silencer, then the shared duct.
+    pub fn gas_sound_speeds(&mut self) -> Vec<f64> {
+        let mut v = Vec::new();
+        self.for_each_path_pipe(&mut |p| v.push(p.gas_sound_speed()));
+        v
+    }
+
+    /// Every pipe of the designed paths (linear waveguides).
+    fn for_each_path_pipe(&mut self, f: &mut impl FnMut(&mut crate::waveguide::Pipe)) {
+        for b in &mut self.branches {
+            b.duct.pipes_mut().iter_mut().for_each(&mut *f);
+            if let Some(v) = &mut b.valved {
+                v.for_each_pipe(f);
+            }
+        }
+        if let Some(sh) = &mut self.shared {
+            sh.for_each_pipe(f);
+        }
     }
 
     /// A turbine follows each collector, its inlet's pressure rising with the flow at `dp_dm` Pa
@@ -735,10 +847,14 @@ impl ExhaustFv {
             // the collector's far end against the designed path
             let last = b.out.prim(b.out.cells.len() - 1);
             let (_, a_fv) = b.out.end_areas();
-            let duct_gas = (
-                crate::gas::GAMMA * ATM_PA / C_TAIL,
-                crate::exhaust::tail_reference_density(),
-            );
+            // the duct's gas at its near end: ρc = γp/c, ρ = γp/c²
+            let c = b.near_c;
+            let rho = if c == C_TAIL {
+                crate::exhaust::tail_reference_density()
+            } else {
+                crate::gas::GAMMA * ATM_PA / (c * c)
+            };
+            let duct_gas = (crate::gas::GAMMA * ATM_PA / c, rho);
             // through a turbine the collector's end meets a port of its own area
             let a_duct = match b.turbine {
                 Some(_) => a_fv,
@@ -1120,6 +1236,40 @@ mod tests {
         let k = arrived.expect("nothing radiated");
         let t = k as f64 * DT;
         assert!((0.004..0.012).contains(&t), "arrived after {t} s");
+    }
+
+    #[test]
+    fn with_the_gas_temperature_the_designed_path_runs_at_its_gas_speed_of_sound() {
+        // 0.05 kg/s of 1100 K gas through the default line (0.7 m Ø40 primary, 0.25 m Ø55
+        // collector, 1.5 m Ø50 tail), by hand (Incropera eqs. 8.42b, 8.60, gas μ ≈ 4.2e-5 Pa·s,
+        // k = μc_p/Pr ≈ 0.059 W/(m·K)):
+        //   primary: Re = 4ṁ/(πDμ) ≈ 3.8e4, Nu ≈ 95, h ≈ 142 W/(m²K), NTU = hπDL/(ṁc_p) ≈ 0.25;
+        //   its wall settles where h·(T_g − T_w) = 15·(T_w − 300) + 0.8σ(T_w⁴ − 300⁴): ≈ 850 K;
+        //   out at 850 + 250·e^-0.25 ≈ 1045 K; the collector (NTU ≈ 0.07) ≈ 1030 K;
+        //   tail: h ≈ 95, NTU ≈ 0.45, wall ≈ 790 K: its gas averages ≈ 985 K, √(1.4·287·985) ≈
+        //   629 m/s (±50 K on the walls: 610–645 m/s).
+        // Without it the path keeps the fixed C_TAIL.
+        let run = |gas_temperature: bool| {
+            let d = ExhaustDef {
+                gas_temperature,
+                ..def()
+            };
+            let mut net = ExhaustFv::new(&d, 1, DT);
+            net.set_port_temperature(&[1100.0]);
+            for _ in 0..4 {
+                for _ in 0..64 {
+                    net.add_valve_flow(0, 0.05 * DT, crate::gas::CP * 1100.0);
+                    net.step();
+                }
+                net.set_mean_flow(&[0.05], &[0.05]);
+            }
+            net.gas_sound_speeds()
+        };
+        let hot = run(true);
+        let mean = hot.iter().sum::<f64>() / hot.len() as f64;
+        assert!((600.0..660.0).contains(&mean), "{hot:?}");
+        let cold = run(false);
+        assert!(!cold.is_empty() && cold.iter().all(|&c| c == C_TAIL), "{cold:?}");
     }
 
     #[test]

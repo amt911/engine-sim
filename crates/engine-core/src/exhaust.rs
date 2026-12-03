@@ -357,7 +357,7 @@ impl Valved {
     }
 
     /// Every pipe of the silencer's paths, tips and outlets.
-    fn for_each_pipe(&mut self, f: &mut impl FnMut(&mut Pipe)) {
+    pub(crate) fn for_each_pipe(&mut self, f: &mut impl FnMut(&mut Pipe)) {
         for d in [&mut self.closed, &mut self.open, &mut self.tips] {
             d.pipes_mut().iter_mut().for_each(&mut *f);
         }
@@ -368,7 +368,7 @@ impl Valved {
 
     /// The gas at `t` K and `m` kg/s through the paths (split as [`Self::set_mean_flow`]), then
     /// the tips and the outlets.
-    fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) {
+    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) {
         let (mo, mc) = (m * self.x, m * (1.0 - self.x));
         let to = heat.duct(&mut self.open, t, mo);
         let tc = heat.duct(&mut self.closed, t, mc);
@@ -1781,7 +1781,7 @@ impl DuctFlow {
 /// The pipes' walls and their gas ([`crate::pipe_heat`]): one state per pipe, in the order
 /// [`ExhaustNet::update_gas`] walks them (the gas's), made on its first walk.
 #[derive(Debug, Clone, Default)]
-struct Heat {
+pub(crate) struct Heat {
     walls: Vec<crate::pipe_heat::PipeHeat>,
     /// Each cylinder's port outflow temperature, K ([`ExhaustNet::set_port_temperature`]).
     port_k: Vec<f64>,
@@ -1797,17 +1797,55 @@ struct Heat {
 }
 
 impl Heat {
-    /// Gas at `t_in` K and `mass_flow` kg/s through `pipe`: its wall moves over the walk's
-    /// time, the pipe's waves take the gas's mean speed of sound. Returns the outlet temperature.
-    fn pass(&mut self, pipe: &mut Pipe, t_in: f64, mass_flow: f64) -> f64 {
+    /// One more physics step since the walls last moved.
+    pub(crate) fn tick(&mut self) {
+        self.steps += 1;
+    }
+
+    /// Starts a walk over the walls, in the gas's order: it covers the steps since the last, of
+    /// `dt` s each.
+    pub(crate) fn begin_walk(&mut self, dt: f64) {
+        self.elapsed = self.steps as f64 * dt;
+        self.steps = 0;
+        self.next = 0;
+    }
+
+    /// Each cylinder's port outflow temperature, K, as handed.
+    pub(crate) fn set_ports(&mut self, per_cylinder: &[f64]) {
+        self.port_k.clear();
+        self.port_k.extend_from_slice(per_cylinder);
+    }
+
+    /// Cylinder `i`'s port outflow temperature, K; before one is handed, the gas of the
+    /// primaries' fixed speed [`C_PRIMARY`].
+    pub(crate) fn port(&self, i: usize) -> f64 {
+        let fallback = C_PRIMARY * C_PRIMARY / (crate::gas::GAMMA * crate::gas::R_AIR);
+        self.port_k.get(i).copied().unwrap_or(fallback)
+    }
+
+    /// The walk's next wall, a pipe `length` m long of `diameter` m, with gas entering at
+    /// `t_in` K and `mass_flow` kg/s: (the gas's mean over the length, its outlet), K.
+    fn wall(&mut self, length: f64, diameter: f64, t_in: f64, mass_flow: f64) -> (f64, f64) {
         if self.next == self.walls.len() {
-            let (length, diameter) = pipe.size();
             self.walls
                 .push(crate::pipe_heat::PipeHeat::new(length, diameter));
         }
         let wall = &mut self.walls[self.next];
         self.next += 1;
-        let (mean, out) = wall.step(t_in, mass_flow, self.elapsed);
+        wall.step(t_in, mass_flow, self.elapsed)
+    }
+
+    /// Gas through a pipe that carries no linear waves (the finite-volume exhaust's primaries
+    /// and collectors, whose own gas dynamics hold their temperature): its outlet, K.
+    pub(crate) fn pass_bare(&mut self, size: (f64, f64), t_in: f64, mass_flow: f64) -> f64 {
+        self.wall(size.0, size.1, t_in, mass_flow).1
+    }
+
+    /// Gas at `t_in` K and `mass_flow` kg/s through `pipe`: its wall moves over the walk's
+    /// time, the pipe's waves take the gas's mean speed of sound. Returns the outlet temperature.
+    fn pass(&mut self, pipe: &mut Pipe, t_in: f64, mass_flow: f64) -> f64 {
+        let (length, diameter) = pipe.size();
+        let (mean, out) = self.wall(length, diameter, t_in, mass_flow);
         // a path no gas runs through (a shut bypass) holds the gas of the chamber it opens
         // from, which the shell around it keeps warm (an estimate: the lumped wall alone would
         // cool it to the air)
@@ -1820,7 +1858,7 @@ impl Heat {
         out
     }
     /// A duct's pipes in turn; returns the outlet temperature.
-    fn duct(&mut self, duct: &mut Duct, t_in: f64, mass_flow: f64) -> f64 {
+    pub(crate) fn duct(&mut self, duct: &mut Duct, t_in: f64, mass_flow: f64) -> f64 {
         duct.pipes_mut()
             .iter_mut()
             .fold(t_in, |t, p| self.pass(p, t, mass_flow))
@@ -1829,7 +1867,7 @@ impl Heat {
 
 /// Mass-weighted mean temperature of gas streams (temperature K, mass flow kg/s): where they
 /// mix, enthalpy adds up at one c_p. With no flow, their plain mean.
-fn mixed(streams: impl Iterator<Item = (f64, f64)>) -> f64 {
+pub(crate) fn mixed(streams: impl Iterator<Item = (f64, f64)>) -> f64 {
     let (tm, m, t, n) = streams.fold(
         (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64),
         |(tm, m, t, n), (ti, mi)| (tm + ti * mi.abs(), m + mi.abs(), t + ti, n + 1.0),
@@ -1838,7 +1876,7 @@ fn mixed(streams: impl Iterator<Item = (f64, f64)>) -> f64 {
 }
 
 /// The slowest gas the pipes make room for: air at [`crate::pipe_heat::AMBIENT_K`].
-fn coldest_sound_speed() -> f64 {
+pub(crate) fn coldest_sound_speed() -> f64 {
     crate::pipe_heat::sound_speed(crate::pipe_heat::AMBIENT_K)
 }
 
@@ -1855,6 +1893,23 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// Every pipe of the shared duct, then of its bypass silencer.
+    pub(crate) fn for_each_pipe(&mut self, f: &mut impl FnMut(&mut Pipe)) {
+        self.duct.pipes_mut().iter_mut().for_each(&mut *f);
+        if let Some(v) = &mut self.valved {
+            v.for_each_pipe(f);
+        }
+    }
+
+    /// The branches' gas, mixed at `t` K and `m` kg/s in all, through the shared duct and its
+    /// bypass silencer ([`ExhaustDef::gas_temperature`]).
+    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) {
+        let t = heat.duct(&mut self.duct, t, m);
+        if let Some(v) = &mut self.valved {
+            v.heat(heat, t, m);
+        }
+    }
+
     /// The duct the branches' tails join and its open end, from [`ExhaustDef::merge`] (none
     /// without one), for `n_branches` tails.
     pub(crate) fn new(
@@ -2269,10 +2324,7 @@ impl ExhaustNet {
             }
         }
         if let Some(sh) = &mut self.shared {
-            sh.duct.pipes_mut().iter_mut().for_each(&mut f);
-            if let Some(v) = &mut sh.valved {
-                v.for_each_pipe(&mut f);
-            }
+            sh.for_each_pipe(&mut f);
         }
         if let Some(x) = &mut self.crossover {
             f(&mut x.tube);
@@ -2296,8 +2348,7 @@ impl ExhaustNet {
     /// ([`ExhaustDef::gas_temperature`]; ignored without it).
     pub fn set_port_temperature(&mut self, per_cylinder: &[f64]) {
         if let Some(h) = &mut self.heat {
-            h.port_k.clear();
-            h.port_k.extend_from_slice(per_cylinder);
+            h.set_ports(per_cylinder);
         }
     }
 
@@ -2307,19 +2358,15 @@ impl ExhaustNet {
         let Some(heat) = &mut self.heat else {
             return;
         };
-        heat.elapsed = heat.steps as f64 * self.dt;
-        heat.steps = 0;
-        heat.next = 0;
+        heat.begin_walk(self.dt);
         let (per_cyl, per_branch) = (&self.mean_flows.0, &self.mean_flows.1);
         let flow = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(0.0);
-        // before the engine hands a port temperature: the primaries' fixed speed's gas
-        let fallback = C_PRIMARY * C_PRIMARY / (crate::gas::GAMMA * crate::gas::R_AIR);
         let mut outs = std::mem::take(&mut heat.outs);
         let mut tails = std::mem::take(&mut heat.tails);
         outs.clear();
         tails.clear();
         for (i, p) in self.primaries.iter_mut().enumerate() {
-            let t = heat.port_k.get(i).copied().unwrap_or(fallback);
+            let t = heat.port(i);
             outs.push(heat.pass(p, t, flow(per_cyl, i)));
         }
         for (bi, b) in self.branches.iter_mut().enumerate() {
@@ -2334,10 +2381,7 @@ impl ExhaustNet {
         }
         if let Some(sh) = &mut self.shared {
             let m: f64 = per_branch.iter().sum();
-            let t = heat.duct(&mut sh.duct, mixed(tails.iter().copied()), m);
-            if let Some(v) = &mut sh.valved {
-                v.heat(heat, t, m);
-            }
+            sh.heat(heat, mixed(tails.iter().copied()), m);
         }
         heat.outs = outs;
         heat.tails = tails;
@@ -2636,7 +2680,7 @@ impl ExhaustNet {
 
     pub fn step(&mut self, flows: &[f64]) -> f64 {
         if let Some(h) = &mut self.heat {
-            h.steps += 1;
+            h.tick();
         }
         let n = self.primaries.len();
         let Scratch {

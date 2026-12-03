@@ -210,7 +210,7 @@ engine:
         shell_resonance_hz: 7420.0
     branch_bypass: null
     steepening: true
-    gas_temperature: true
+    gas_temperature: false
   intake:
     model: fv
     runner_length_m: 0.325
@@ -254,6 +254,7 @@ engine:
     compressor_whine: 1.0
     rolling: 0.0
     reverb: 0.0
+    room: null
     leveling: 0.0
     listener_distance_m: 3.0
     listener_angle_deg: 30.0

@@ -1028,9 +1028,14 @@ impl EngineDef {
                 after_collector: Vec::new(),
                 branch_bypass: None,
                 steepening: true,
-                // each pipe's gas at its own temperature (the LFA's refit with it on: harmonics
-                // H2–H4 1.5 dB from the dyno clips; the user chose it by ear, 2026-10-31)
-                gas_temperature: true,
+                // Off: the sound the user approved. The LFA's refit ran with each pipe's gas at
+                // its own temperature on the waveguide (harmonics H2–H4 1.5 dB from the dyno
+                // clips; chosen by ear, 2026-10-31); its finite-volume exhaust since ignored the
+                // flag, so its designed path ran at C_TAIL. Honoured there (2026-12-03), the hot
+                // path moves the orders off the real car's (RMS 13.1 dB against the ratchet's
+                // 11.0, `the_lfa_at_full_throttle_keeps_the_real_cars_orders`): on again with
+                // the refit it needs.
+                gas_temperature: false,
                 // Both banks run into one rear muffler and leave through three tips together
                 // (Okamoto et al., SAE 2011-01-2024, Fig. 19; Toyota EPC 17410/17430): a Y into
                 // an 85 mm pipe, a transverse titanium muffler whose valve opens above 3000 rpm
@@ -1319,11 +1324,15 @@ impl EngineDef {
     /// at 6600 rpm against 16.7 with these); the mid-engined path, and the separate right and
     /// left rear silencers, each bypassed by its own valve from about 3000 rpm under heavy
     /// throttle, shut again on a lift (owners on FerrariChat; about 2500 in Race mode; half the
-    /// pedal is an ESTIMATE of "heavy").
+    /// pedal is an ESTIMATE of "heavy"). The paths run at the gas's own temperature, cooled by
+    /// their walls ([`crate::pipe_heat`]): at the fixed 500 m/s (622 K) the bank order 2 sank
+    /// 20 dB under order 4 at 8700 rpm, where the 458's recordings hold it 20 dB over (293.8 Hz
+    /// at 8810 rpm, `_csD0EgiWoQ`), the full-load gas at the ports being ≈ 1200 K.
     pub fn with_458_exhaust(mut self) -> Self {
         self.exhaust.primary_length_deviation_m =
             vec![0.016, -0.024, 0.006, 0.030, -0.012, -0.018, 0.022, -0.004];
         self.exhaust.model = ExhaustModel::Fv;
+        self.exhaust.gas_temperature = true;
         self.with_mid_engine_exhaust()
             .with_valved_rear_box(3000.0, 0.5)
     }
@@ -3783,6 +3792,14 @@ impl Engine {
         let turbine_dp_dm = self.turbo_seen.map_or(0.0, |s| s.turbine_dp_dm);
         match (&mut self.net, &mut self.fv, &mut self.remote.0) {
             (_, Some(fv), _) => {
+                // the gas's temperature follows the cycle's means every 64 steps, as on the
+                // waveguide (a no-op without `gas_temperature`)
+                self.friction_age += 1;
+                if self.friction_age >= 64 {
+                    self.friction_age = 0;
+                    fv.set_port_temperature(&self.cyl_port_k);
+                    fv.set_mean_flow(&self.cyl_mean_flow, &self.tail_mean_flow);
+                }
                 fv.set_outflow_mach(&self.tail_mach);
                 fv.set_engine_speed(rpm);
                 fv.set_throttle(c.throttle);
@@ -5096,6 +5113,14 @@ mod tests {
         assert_eq!(b.open, vec![pipe(0.45)]);
         assert_eq!(b.tips, vec![road[n - 1].clone()]);
         assert_eq!((b.open_rpm, b.open_throttle), (3000.0, 0.5));
+    }
+
+    #[test]
+    fn the_flatplanes_exhaust_runs_at_its_gas_temperature() {
+        // its finite-volume exhaust's paths take the hot gas's speed of sound, not a fixed one
+        // (2026-12-03: at the fixed 500 m/s — 622 K — the 458's bank order 2 sank 20 dB under
+        // order 4 at 8700 rpm, where the car's own recordings hold it dominant)
+        assert!(EngineDef::flatplane_v8().exhaust.gas_temperature);
     }
 
     #[test]
@@ -9975,6 +10000,29 @@ mod tests {
         assert!(
             port <= 1.02 * t_open,
             "port {port} K, cylinder at opening {t_open} K"
+        );
+    }
+
+    #[test]
+    fn the_fv_exhausts_designed_paths_take_the_engines_hot_gas() {
+        // the finite-volume exhaust with the gas temperature on: the engine hands it the ports'
+        // outflow temperature and the cycle's mean flows, as the waveguide's, and its designed
+        // path runs at that gas's speed of sound — at full load hot burnt gas, ≥ 800 K, so over
+        // √(1.4·287·800) = 567 m/s at the near end — where it ran at the fixed C_TAIL
+        let mut def = EngineDef::flatplane_v8();
+        def.exhaust.gas_temperature = true;
+        let mut e = Engine::new(def, 7000.0, 1);
+        let c = Controls {
+            throttle: 1.0,
+            hold_rpm: Some(7000.0),
+            ..Controls::default()
+        };
+        run(&mut e, 0.3, &c);
+        let near = e.fv.as_mut().unwrap().gas_sound_speeds()[0];
+        assert!(
+            near > 567.0 && near < crate::pipe_heat::sound_speed(e.cyl_port_k[0]),
+            "near end {near} m/s, port {} K",
+            e.cyl_port_k[0]
         );
     }
 
