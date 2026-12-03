@@ -1306,14 +1306,12 @@ impl EngineDef {
             vehicle: crate::drivetrain::VehicleDef::flatplane_v8(),
             turbo: None,
         }
-        .with_road_exhaust()
-        .with_packed_rear_box()
+        .with_458_exhaust()
     }
 
-    /// The 458 Italia's own exhaust on a flat-plane V8 ([`EngineDef::flatplane_v8`] keeps the
-    /// road rule's until the finite-volume exhaust follows the load: lifting from 9000 rpm its
-    /// pumping, as loud in the treble as the fired pull, left through the open bypass as a
-    /// +2.7 dB(A) burst, 2026-12-02). FV pipes (the waveguide's steepened fronts fill 2–8 kHz
+    /// The 458 Italia's own exhaust on a flat-plane V8, the preset's since the user heard it
+    /// against the road rule's (2026-12-03: "suena muchísimo mejor"; the road exhaust left the
+    /// block's radiation over the pipe's, 84 against 69 dB(A) at the listener). FV pipes (the waveguide's steepened fronts fill 2–8 kHz
     /// between the lines, wind −15 dB at 6600–8000 rpm held, where the 458's recordings hold
     /// −31 … −39); the equal-length primaries as built, the LFA's ±3 cm (σ 1.8 cm), an ESTIMATE,
     /// no 458 drawing in hand (identical ones return the flow noise of the catalyst's inlet off
@@ -1467,34 +1465,6 @@ impl EngineDef {
             self.displacement_m3() / branches as f64,
             self.exhaust.tail_diameter_m,
         );
-        self
-    }
-
-    /// The rear box back to the packed straight-through can it was before the lined chamber
-    /// ([`crate::exhaust::packed_can`], same length and shell). On the flat-plane V8's banks the
-    /// primaries, collector and catalyst, the boxes after them taking the waves both ways, hold a
-    /// trough of about 20 dB on the firing order near 410 Hz (6000–6600 rpm, port to tail,
-    /// 2026-12-02; it goes without the catalyst or without the boxes' loss). The packed can buried
-    /// the firing order 10 dB, the lined chamber passes it, and the trough then set the full-load
-    /// level: −0.9 dB(A)/octave and a lift 2.8 dB under the pull, against main's +7.1 and 6.7. Kept
-    /// until the trough is understood (the user, 2026-12-02).
-    fn with_packed_rear_box(mut self) -> Self {
-        use crate::exhaust::Segment;
-        if let Some(rear) = self
-            .exhaust
-            .after_collector
-            .iter_mut()
-            .rev()
-            .find(|s| matches!(s, Segment::Chamber { .. }))
-            && let Segment::Chamber {
-                length_m,
-                diameter_m,
-                port_diameter_m,
-                ..
-            } = *rear
-        {
-            *rear = crate::exhaust::packed_can(length_m, diameter_m, port_diameter_m);
-        }
         self
     }
 
@@ -4821,14 +4791,10 @@ mod tests {
                         "{}: airway {tube_diameter_m} m",
                         d.name
                     );
-                    // as deep as the rule's can allows, never deeper than measured; the flat-plane
-                    // V8's rear can is main's ((225.6 − 65) / 2 = 80.3 mm deep), kept over its
-                    // firing-order trough (`with_packed_rear_box`, the user, 2026-12-02)
+                    // as deep as the rule's can allows, never deeper than measured
                     let depth = 0.5 * (diameter_m - tube_diameter_m);
-                    let mains_rear_can =
-                        d.name == EngineDef::flatplane_v8().name && (depth - 0.0803).abs() < 1e-9;
                     assert!(
-                        mains_rear_can || (depth > 0.005 && depth < 0.0417 + 1e-4),
+                        depth > 0.005 && depth < 0.0417 + 1e-4,
                         "{}: packed {depth} m",
                         d.name
                     );
@@ -5133,43 +5099,13 @@ mod tests {
     }
 
     #[test]
-    fn the_flatplanes_road_exhaust_keeps_mains_packed_rear_box() {
-        // main's presets/v8-flatplane.yaml (before the lined chamber, 2026-12-02): the rear box a
-        // packed straight-through can, Ø 225.6 mm, 0.45 m, on the 65 mm tail pipe
-        use crate::exhaust::Segment;
-        let d = EngineDef::flatplane_v8();
-        let rear = &d.exhaust.after_collector[d.exhaust.after_collector.len() - 2];
-        match *rear {
-            Segment::Muffler {
-                length_m,
-                diameter_m,
-                tube_diameter_m,
-                lining_m,
-                packing_resistivity,
-                packing_porosity,
-            } => {
-                assert_eq!((length_m, diameter_m), (0.45, 0.2256));
-                assert_eq!((tube_diameter_m, lining_m), (0.065, 0.0));
-                assert_eq!((packing_resistivity, packing_porosity), (16000.0, 0.95));
-            }
-            ref other => panic!("rear box {other:?}"),
-        }
-        assert!(
-            d.exhaust
-                .after_collector
-                .iter()
-                .all(|s| !matches!(s, Segment::Chamber { .. })),
-            "no lined chamber on the flat-plane V8's road exhaust"
-        );
-    }
-
-    #[test]
     fn the_flatplanes_rear_boxes_open_from_3000_rpm() {
         // 458 Italia owners hear the valves engage at about 3000 rpm (FerrariChat, "458 - Can
         // someone explain the stock 458 Valve operation"; Race mode about 2500)
         // and only under heavy throttle, shutting again on a lift ("valves that stay open until
-        // you lift off the throttle"): half the pedal, an ESTIMATE of "heavy"
-        let d = EngineDef::flatplane_v8().with_458_exhaust();
+        // you lift off the throttle"): half the pedal, an ESTIMATE of "heavy". The preset itself
+        // carries the 458's exhaust (the user's ear, 2026-12-03: "suena muchísimo mejor")
+        let d = EngineDef::flatplane_v8();
         assert!(d.exhaust.merge.is_none());
         assert_eq!(
             d.exhaust

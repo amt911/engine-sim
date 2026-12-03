@@ -59,12 +59,20 @@ engine:
     collector_length_m: 0.3
     collector_diameter_m: 0.065
     collector_extra_length_m: []
-    primary_length_deviation_m: []
+    primary_length_deviation_m:
+    - 0.016
+    - -0.024
+    - 0.006
+    - 0.03
+    - -0.012
+    - -0.018
+    - 0.022
+    - -0.004
     tail_length_m: 1.3
     tail_diameter_m: 0.065
     tail_outlets: 1
     muffler_transmission: 1.0
-    model: waveguide
+    model: fv
     muffler_volume_m3: 0.01
     muffler_packing:
       thickness_m: 0.025
@@ -82,30 +90,36 @@ engine:
       wall_m: 0.000165
       cone_length_m: 0.0534
     - kind: pipe
-      length_m: 0.9466
-      diameter_m: 0.065
-    - kind: muffler
-      length_m: 0.35
-      diameter_m: 0.1279
-      tube_diameter_m: 0.065
-      packing_resistivity: 16000.0
-      packing_porosity: 0.95
-      lining_m: 0.0
-    - kind: pipe
-      length_m: 0.8
-      diameter_m: 0.065
-    - kind: muffler
-      length_m: 0.45
-      diameter_m: 0.2256
-      tube_diameter_m: 0.065
-      packing_resistivity: 16000.0
-      packing_porosity: 0.95
-      lining_m: 0.0
-    - kind: pipe
-      length_m: 0.3
+      length_m: 0.4466
       diameter_m: 0.065
     merge: null
-    branch_bypass: null
+    branch_bypass:
+      closed:
+      - kind: chamber
+        length_m: 0.45
+        diameter_m: 0.2522
+        port_diameter_m: 0.065
+        port_offset_m: 0.0519
+        lining_m: 0.0417
+        packing_resistivity: 16000.0
+      open:
+      - kind: pipe
+        length_m: 0.45
+        diameter_m: 0.065
+      tips:
+      - kind: pipe
+        length_m: 0.3
+        diameter_m: 0.065
+      outlets: []
+      baffle_open_area: 1.0
+      open_rpm: 3000.0
+      open_throttle: 0.5
+      travel_s: 0.3
+      valve_clearance_m: 0.0005
+      shell_thickness_m: 0.0
+      shell_density_kg_m3: 7850.0
+      shell_area_m2: 0.0
+      shell_resonance_hz: 0.0
     steepening: true
     gas_temperature: false
   intake:
@@ -151,6 +165,7 @@ engine:
     compressor_whine: 1.0
     rolling: 0.0
     reverb: 0.0
+    room: null
     leveling: 0.0
     listener_distance_m: 3.0
     listener_angle_deg: 30.0
