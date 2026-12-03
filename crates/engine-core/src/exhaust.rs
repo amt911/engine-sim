@@ -737,9 +737,16 @@ fn road_silencer(volume: f64, length_m: f64, pipe_d: f64) -> Segment {
             packing_resistivity: default_resistivity(),
         };
     }
+    packed_can(length_m, shell_d.max(1.5 * pipe_d), pipe_d)
+}
+
+/// A straight-through can `diameter_m` wide and `length_m` long round a perforated `pipe_d`
+/// tube, its shell packed as measured silencers are ([`default_resistivity`],
+/// [`default_porosity`]): the road rule's silencer before the lined chamber (2026-12-02).
+pub fn packed_can(length_m: f64, diameter_m: f64, pipe_d: f64) -> Segment {
     Segment::Muffler {
         length_m,
-        diameter_m: shell_d.max(1.5 * pipe_d),
+        diameter_m,
         tube_diameter_m: pipe_d,
         packing_resistivity: default_resistivity(),
         packing_porosity: default_porosity(),

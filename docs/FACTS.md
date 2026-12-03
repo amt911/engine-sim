@@ -1018,3 +1018,26 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   the linear duct (continuous in pressure) or `gas_temperature`.
   The preset keeps the road rule's exhaust (waveguide) until the FV exhaust follows the load;
   the 458's own is `EngineDef::with_458_exhaust()` (user, 2026-12-02: separate, then research).
+- **The flat-plane V8's road exhaust holds a firing-order trough (2026-12-02)**: held at full
+  load (waveguide, road rule), the 4th order's level from cylinder 1's exhaust port to the tail
+  falls about 20 dB between 4500 and 6100–6300 rpm (≈ 410 Hz, collector gas 780 K), and the
+  source does not (port pressure peaks at 5400–5700). It needs both the catalyst and the boxes'
+  loss: without the catalyst the radiated order is flat within 4 dB over 4500–7300; with the
+  boxes as plain pipes there is no trough at 5900–6300; boxes as unlined expansions (reflecting)
+  move it to 5400–6000 rather than remove it. Shortening the collector or the pipe to the
+  catalyst by 0.2 m moves it to about 6900 rpm and halves it; primaries 0.45 → 0.35 m move it to
+  7300 and deepen it; the LFA's ±3 cm primary deviations leave it. Main has it too (the order
+  drops 11 dB from 5200 to 5900): main's packed rear can buried the firing order 10 dB, so the
+  full-load dB(A) followed the rest; the lined chamber passes the order and the trough sets the
+  crescendo (−0.9 dB(A)/octave, lift −2.8, both physgate failures). The flat V8 keeps the packed
+  rear can (`EngineDef::with_packed_rear_box`) until the trough is understood (user, 2026-12-02).
+  Probe: `target/scratch-refs/rot/trough_probe.rs` (local, an engine-core example while run).
+- **Why the flat-plane V8's echo rose on the branch (2026-12-03)**: `blind2.py` echo median 14.2
+  on main, 17.4 here (worst bin +2.1 dB over the real maximum, main −1.8). Bisected with main's
+  YAML on each binary: clean at 5a58e20, raised at ad0b6e3 (duct flow noise from Nelson &
+  Morfey's measured wake instead of the fitted constant). `sound.duct_flow: 0` leaves it raised
+  too: the quieter measured wake no longer masks the deterministic echo of the identical
+  primaries (see the 458 entry: 1.50 ms off four equal valve ends). The catalyst's cones add
+  the bin-3 echo and the hnr rise. The LFA's ±3 cm deviations take the median to 16.0, bins 5–6
+  still over the ratchet. Most other presets' echo fell on the branch (EJ25 +3.4 → −5.0, SDI
+  +1.4 → −0.6 over the real maximum).
