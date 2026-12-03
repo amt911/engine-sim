@@ -92,6 +92,12 @@ pub struct EngineDef {
     /// Deceleration fuel cut-off: with the throttle closed above this speed no fuel is injected
     /// (what production ECUs do on overrun); 0 disables it.
     pub overrun_fuel_cut_rpm: f64,
+    /// Load-change damping of a drive-by-wire ECU, s: a released pedal's torque request falls
+    /// from full to none over at least this long, fuel and spark carrying on, and every actuator
+    /// the ECU drives (plate, cam phasers, exhaust valves) follows the request (Bosch, *Gasoline
+    /// Engine Management*, 2015: torque structure, load-change damping). 0: the pedal itself, as
+    /// a cable throttle has it.
+    pub tip_out_s: f64,
     /// The vehicle this engine drives (gearbox, mass, tyres). Files written before engines
     /// carried their vehicle get a generic car, never whatever was loaded before.
     #[serde(default = "crate::drivetrain::VehicleDef::default")]
@@ -189,6 +195,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.009,
                 diameter_m: 0.034,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -196,6 +203,7 @@ impl EngineDef {
                 duration_deg: 245.0,
                 max_lift_m: 0.008,
                 diameter_m: 0.029,
+                count: 1,
                 high: None,
             },
             vtec: None,
@@ -240,6 +248,7 @@ impl EngineDef {
             friction: crate::friction::FrictionDef::default(),
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
             vehicle: crate::drivetrain::VehicleDef::single(),
@@ -304,6 +313,7 @@ impl EngineDef {
                 duration_deg: 230.0,
                 max_lift_m: 0.009,
                 diameter_m: 0.036,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -311,6 +321,7 @@ impl EngineDef {
                 duration_deg: 235.0,
                 max_lift_m: 0.0078,
                 diameter_m: 0.031,
+                count: 1,
                 high: None,
             },
             // a dual-mass flywheel's engine side (estimate)
@@ -423,6 +434,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.0134,
                 diameter_m: 0.0535,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -430,6 +442,7 @@ impl EngineDef {
                 duration_deg: 213.0,
                 max_lift_m: 0.0104,
                 diameter_m: 0.0416,
+                count: 1,
                 high: None,
             },
             flywheel_inertia_kgm2: 0.12,
@@ -499,6 +512,7 @@ impl EngineDef {
                 duration_deg: 283.0,
                 max_lift_m: base.intake_valve.max_lift_m * 1.5f64.sqrt(),
                 diameter_m: base.intake_valve.diameter_m * 1.5f64.sqrt(),
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -506,6 +520,7 @@ impl EngineDef {
                 duration_deg: 262.0,
                 max_lift_m: base.exhaust_valve.max_lift_m * 1.5f64.sqrt(),
                 diameter_m: base.exhaust_valve.diameter_m * 1.5f64.sqrt(),
+                count: 1,
                 high: None,
             },
             redline_rpm: 9500.0,
@@ -570,6 +585,7 @@ impl EngineDef {
                 duration_deg: 240.0,
                 max_lift_m: 0.0127,
                 diameter_m: 0.0509,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -577,6 +593,7 @@ impl EngineDef {
                 duration_deg: 240.0,
                 max_lift_m: 0.011,
                 diameter_m: 0.0438,
+                count: 1,
                 high: None,
             },
             flywheel_inertia_kgm2: 0.15,
@@ -730,6 +747,7 @@ impl EngineDef {
                 duration_deg: 265.0,
                 max_lift_m: 0.0124,
                 diameter_m: 0.0495,
+                count: 1,
                 high: Some(crate::valve::CamLobe {
                     open_deg: 338.0,
                     duration_deg: 301.0,
@@ -744,6 +762,7 @@ impl EngineDef {
                 duration_deg: 242.5,
                 max_lift_m: 0.0106,
                 diameter_m: 0.0424,
+                count: 1,
                 high: None,
             },
             flywheel_inertia_kgm2: 0.15,
@@ -923,6 +942,7 @@ impl EngineDef {
                 duration_deg: 270.0,
                 max_lift_m: 0.0124,
                 diameter_m: 0.0496,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -930,6 +950,7 @@ impl EngineDef {
                 duration_deg: 246.0,
                 max_lift_m: 0.0103,
                 diameter_m: 0.0412,
+                count: 1,
                 high: None,
             },
             vtec: None,
@@ -1214,6 +1235,7 @@ impl EngineDef {
             },
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            tip_out_s: 0.0,
             // Okamoto et al., SAE 2011-01-2024, Table 1: red zone 9000 rpm, shutoff 9500
             shutoff_rpm: 9500.0,
             exhaust_reverse_cd_ratio: 0.75,
@@ -1230,7 +1252,7 @@ impl EngineDef {
     /// fires the banks alternately (1-5-3-7-4-8-2-6, banks 1–4 and 5–8): each bank is an
     /// even-firing inline-4, its order-4 pulses half a period from the other bank's, so order
     /// 8 dominates (the high, clean scream). Not public, estimated: rod, cams, valve sizes
-    /// (4 valves lumped into one), exhaust lengths, inertia.
+    /// (two of each), exhaust lengths, inertia.
     pub fn flatplane_v8() -> Self {
         Self {
             name: "Flat-plane V8 4.5".into(),
@@ -1248,23 +1270,50 @@ impl EngineDef {
                 banks: vec![vec![1, 2, 3, 4], vec![5, 6, 7, 8]],
             },
             combustion: Combustion::Spark,
+            // the inlet cam parked late (opens 20° after TDC); its phaser turns it 40° early
+            // under load, to the 20° before TDC it held fixed
             intake_valve: ValveTiming {
-                open_deg: 340.0,
+                open_deg: 380.0,
                 duration_deg: 270.0,
                 max_lift_m: 0.0115,
-                diameter_m: 0.050,
+                // two inlets and two exhausts, each of half the lumped seat's area (ESTIMATE:
+                // the lumped 50 and 43 mm were estimates)
+                diameter_m: 0.0354,
+                count: 2,
                 high: None,
             },
             exhaust_valve: ValveTiming {
                 open_deg: 125.0,
                 duration_deg: 265.0,
                 max_lift_m: 0.0105,
-                diameter_m: 0.043,
+                diameter_m: 0.0304,
+                count: 2,
                 high: None,
             },
             vtec: None,
-            intake_phaser: None,
-            exhaust_phaser: None,
+            // The F136 phases both camshafts continuously (Ferrari 458 Italia press kit). Its
+            // ranges and map are not published: ESTIMATE, the LFA's VVT-i class (inlet 40°,
+            // exhaust 32°, 60°/s) and the low-load rule of minimal overlap (Bosch, *Gasoline
+            // Engine Management*, 2015): full load as the cams stood fixed (50° of overlap),
+            // released the inlet parked late and the exhaust turned 32° early, no overlap.
+            intake_phaser: Some(crate::valve::Phaser {
+                range_deg: 40.0,
+                rate_deg_s: 60.0,
+                map: vec![crate::valve::PhaserPoint {
+                    rpm: 1000.0,
+                    full_load_deg: 40.0,
+                    no_load_deg: 0.0,
+                }],
+            }),
+            exhaust_phaser: Some(crate::valve::Phaser {
+                range_deg: 32.0,
+                rate_deg_s: 60.0,
+                map: vec![crate::valve::PhaserPoint {
+                    rpm: 1000.0,
+                    full_load_deg: 0.0,
+                    no_load_deg: 32.0,
+                }],
+            }),
             spark_advance_deg: 28.0,
             burn_duration_deg: 45.0,
             // a light, high-revving car engine: the LFA's class
@@ -1306,12 +1355,24 @@ impl EngineDef {
             friction: crate::friction::FrictionDef::default(),
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
             vehicle: crate::drivetrain::VehicleDef::flatplane_v8(),
             turbo: None,
         }
         .with_458_exhaust()
+        .with_shuffle_tip_out()
+    }
+
+    /// A drive-by-wire ECU's load-change damping ([`EngineDef::tip_out_s`]) over one period of
+    /// its car's driveline shuffle: a linear ramp of length T has no energy at 1/T, so the shunt
+    /// mode is not kicked. Lifting from the limiter, the plate slammed shut in 0.1 s pulled the
+    /// manifold through 0.4–0.3 bar while the 458's bypass valves were still open and the
+    /// pumping out of the ports stood 6 dB over the pull for 0.1 s (2026-12-03).
+    pub fn with_shuffle_tip_out(mut self) -> Self {
+        self.tip_out_s = 1.0 / self.vehicle.shuffle_hz;
+        self
     }
 
     /// The 458 Italia's own exhaust on a flat-plane V8, the preset's since the user heard it
@@ -1364,6 +1425,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.014,
                 diameter_m: 0.055,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -1371,6 +1433,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.0138,
                 diameter_m: 0.0404,
+                count: 1,
                 high: None,
             },
             vtec: None,
@@ -1423,6 +1486,7 @@ impl EngineDef {
             },
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1300.0,
+            tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
             vehicle: crate::drivetrain::VehicleDef::crossplane_v8(),
@@ -2430,6 +2494,8 @@ pub struct Engine {
     fuel_gov: f64,
     /// Opening the throttle dashpot holds (fraction of the plate's area), decaying.
     dashpot: f64,
+    /// The driver's request the ECU passes on ([`EngineDef::tip_out_s`]), 0–1.
+    ecu_pedal: f64,
     /// Throttle plate position in pedal units (0..=1), following the pedal at the actuator's
     /// speed.
     plate: f64,
@@ -2745,6 +2811,7 @@ impl Engine {
             diesel_fuel: 0.0,
             fuel_gov: 0.0,
             dashpot: 0.0,
+            ecu_pedal: 0.0,
             plate: 0.0,
             iac_last_rpm: initial_rpm,
             overrun_cut: false,
@@ -3013,6 +3080,25 @@ impl Engine {
         self.idle_spark_deg + (want - self.idle_spark_deg).clamp(-max, max)
     }
 
+    /// The driver's request as the ECU passes it on ([`EngineDef::tip_out_s`]): a released
+    /// pedal's falls no faster than full to none over `tip_out_s`; pressed, at once.
+    fn ecu_request(&mut self, c: &Controls, dt: f64) -> Controls {
+        let tip = self.def.tip_out_s;
+        if tip <= 0.0 {
+            return *c;
+        }
+        let pedal = c.throttle.clamp(0.0, 1.0);
+        self.ecu_pedal = if pedal < self.ecu_pedal {
+            (self.ecu_pedal - dt / tip).max(pedal)
+        } else {
+            pedal
+        };
+        Controls {
+            throttle: self.ecu_pedal,
+            ..*c
+        }
+    }
+
     /// The throttle plate follows the pedal no faster than its actuator travels: an electronic
     /// throttle body sweeps closed to wide open in about 0.1 s (Bosch, *Automotive Handbook*,
     /// "electronic throttle control"), and a foot on a cable is no quicker. An instant opening
@@ -3073,6 +3159,8 @@ impl Engine {
 
     /// Advance by `dt` seconds; returns the raw acoustic source sample (Pa).
     pub fn step(&mut self, dt: f64, c: &Controls) -> f64 {
+        let eased = self.ecu_request(c, dt);
+        let c = &eased;
         let g = self.def.geometry;
         // each chamber's cycle angle: the crank's, or ⅔ of a Wankel's eccentric shaft
         let shaft_k = self.def.chamber_ratio();
@@ -5116,6 +5204,47 @@ mod tests {
     }
 
     #[test]
+    fn the_flatplanes_ecu_ramps_a_lift_over_one_driveline_shuffle() {
+        // drive-by-wire (the 458's), its load-change damping ramps the torque down over one
+        // period of the car's driveline shuffle: a linear ramp of length T has no energy at 1/T,
+        // so the shunt mode is not kicked (VehicleDef::shuffle_hz)
+        let d = EngineDef::flatplane_v8();
+        assert!((d.tip_out_s * d.vehicle.shuffle_hz - 1.0).abs() < 1e-9, "{}", d.tip_out_s);
+    }
+
+    #[test]
+    fn the_flatplanes_four_valves_are_two_pairs() {
+        // the F136 has four valves a cylinder: two inlets and two exhausts, each pair with its
+        // own curtain. Their seats as the lumped valves had them (50 and 43 mm of one valve's
+        // area: 35.4 and 30.4 mm each), now two of each
+        let d = EngineDef::flatplane_v8();
+        for (v, lumped) in [(d.intake_valve, 0.050), (d.exhaust_valve, 0.043)] {
+            assert_eq!(v.count, 2);
+            assert!((v.diameter_m * 2f64.sqrt() - lumped).abs() < 1e-4, "{}", v.diameter_m);
+        }
+    }
+
+    #[test]
+    fn the_flatplanes_cams_close_their_overlap_without_load() {
+        // the F136 phases both camshafts continuously (Ferrari 458 Italia press kit): with the
+        // pedal down its valves keep the timing they had fixed (inlet opens 20° before TDC,
+        // exhaust shuts 30° after: 50° of overlap); released, the ECU parks the inlet cam late
+        // and turns the exhaust cam early so the two no longer overlap (minimal overlap at low
+        // load: Bosch, *Gasoline Engine Management*, 2015), and the manifold's vacuum no longer
+        // draws the exhaust back through the chamber on overrun
+        let d = EngineDef::flatplane_v8();
+        let (ip, ep) = (d.intake_phaser.unwrap(), d.exhaust_phaser.unwrap());
+        for rpm in [1000.0, 4000.0, 9000.0] {
+            let open = d.intake_valve.open_deg - ip.target(rpm, 1.0);
+            let shut = d.exhaust_valve.open_deg + d.exhaust_valve.duration_deg - ep.target(rpm, 1.0);
+            assert_eq!((open, shut), (340.0, 390.0), "full load at {rpm}");
+            let open = d.intake_valve.open_deg - ip.target(rpm, 0.0);
+            let shut = d.exhaust_valve.open_deg + d.exhaust_valve.duration_deg - ep.target(rpm, 0.0);
+            assert!(shut <= open, "no load at {rpm}: exhaust shuts {shut}, inlet opens {open}");
+        }
+    }
+
+    #[test]
     fn the_flatplanes_exhaust_runs_at_its_gas_temperature() {
         // its finite-volume exhaust's paths take the hot gas's speed of sound, not a fixed one
         // (2026-12-03: at the fixed 500 m/s — 622 K — the 458's bank order 2 sank 20 dB under
@@ -5260,6 +5389,7 @@ mod tests {
             duration_deg: 244.0,
             max_lift_m: 0.008_84,
             diameter_m: d.intake_valve.diameter_m,
+            count: 1,
             high: Some(crate::valve::CamLobe {
                 open_deg: ci - 140.0,
                 duration_deg: 280.0,
@@ -5271,6 +5401,7 @@ mod tests {
             duration_deg: 240.0,
             max_lift_m: 0.008_59,
             diameter_m: d.exhaust_valve.diameter_m,
+            count: 1,
             high: Some(crate::valve::CamLobe {
                 open_deg: ce - 139.0,
                 duration_deg: 278.0,
@@ -9140,6 +9271,44 @@ mod tests {
         }
         assert!(worst_p > 0.0, "port {worst_p}");
         assert!(xs.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_drive_by_wire_ecu_eases_a_released_pedal() {
+        // load-change damping: the ECU's torque request falls from full to none over tip_out_s
+        // (0.2 s here) however fast the foot lifts, fuel and spark carrying on meanwhile; the
+        // plate then follows the request. 0.1 s after the lift: request 0.5, so the plate at 0.5
+        // and no overrun cut yet. Without it (0) the plate has shut in its own 0.1 s
+        let run = |tip_out_s: f64| {
+            let mut d = EngineDef::inline4();
+            d.tip_out_s = tip_out_s;
+            let mut e = Engine::new(d, 6000.0, 1);
+            let mut c = Controls {
+                throttle: 1.0,
+                hold_rpm: Some(6000.0),
+                ..Controls::default()
+            };
+            run(&mut e, 0.2, &c);
+            c.throttle = 0.0;
+            run(&mut e, 0.1, &c);
+            (e.plate, e.overrun_cut)
+        };
+        let (plate, cut) = run(0.2);
+        assert!((plate - 0.5).abs() < 0.02 && !cut, "plate {plate}, cut {cut}");
+        let (plate, cut) = run(0.0);
+        assert!(plate < 1e-9 && cut, "plate {plate}, cut {cut}");
+        // files written before it have none
+        let old: EngineDef = crate::config::from_str(
+            &crate::config::to_string(&EngineDef::inline4(), crate::config::Format::Yaml)
+                .unwrap()
+                .lines()
+                .filter(|l| !l.contains("tip_out_s"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            crate::config::Format::Yaml,
+        )
+        .unwrap();
+        assert_eq!(old.tip_out_s, 0.0);
     }
 
     #[test]

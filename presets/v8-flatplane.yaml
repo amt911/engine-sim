@@ -28,15 +28,31 @@ engine:
       - 7
       - 8
   intake_valve:
-    open_deg: 340.0
+    open_deg: 380.0
     duration_deg: 270.0
     max_lift_m: 0.0115
-    diameter_m: 0.05
+    diameter_m: 0.0354
+    count: 2
   exhaust_valve:
     open_deg: 125.0
     duration_deg: 265.0
     max_lift_m: 0.0105
-    diameter_m: 0.043
+    diameter_m: 0.0304
+    count: 2
+  intake_phaser:
+    range_deg: 40.0
+    rate_deg_s: 60.0
+    map:
+    - rpm: 1000.0
+      full_load_deg: 40.0
+      no_load_deg: 0.0
+  exhaust_phaser:
+    range_deg: 32.0
+    rate_deg_s: 60.0
+    map:
+    - rpm: 1000.0
+      full_load_deg: 0.0
+      no_load_deg: 32.0
   spark_advance_deg: 28.0
   burn_duration_deg: 45.0
   flywheel_inertia_kgm2: 0.2
@@ -176,6 +192,7 @@ engine:
     wall_reflection: 0.8
   exhaust_reverse_cd_ratio: 0.75
   overrun_fuel_cut_rpm: 1500.0
+  tip_out_s: 0.2857142857142857
   vehicle:
     name: Flat-plane V8 coupé
     mass_kg: 1485.0
