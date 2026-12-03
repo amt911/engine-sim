@@ -38,7 +38,10 @@ pub struct Gas {
 }
 
 /// One silencer: airway radius `r1`, shell radius `r2`, length `len` (m); fibre of flow
-/// resistivity `resistivity` (Pa·s/m²), or air behind the perforate if `None`.
+/// resistivity `resistivity` (Pa·s/m²), or air behind the perforate if `None`. With
+/// `lining_m` the fibre lines the shell only that deep, air between it and the perforate (a
+/// combination muffler's annular air gap, Munjal, *Acoustics of Ducts and Mufflers*, 2nd ed.,
+/// §4.7.3); None, or a lining as deep as the annulus, fills it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Silencer {
     pub r1: f64,
@@ -46,6 +49,7 @@ pub struct Silencer {
     pub len: f64,
     pub resistivity: Option<f64>,
     pub perforate: Perforate,
+    pub lining_m: Option<f64>,
 }
 
 /// Airway modes and chamber modes kept in the matching (the prototype's 6 and 14).
@@ -87,7 +91,7 @@ fn j0(z: C) -> C {
 /// Characteristic impedance and wavenumber of the fibre: Nice's fit (JSV 262 eqs. 22–23,
 /// conjugated to e^{jωt}), made at ρ = 1.1555 kg/m³ in ρf/R — so a gas of other density
 /// reads it at f·ρ/1.1555.
-fn fibre(f: f64, r: f64, z0: f64, k0: f64, rho0: f64) -> (C, C) {
+pub(crate) fn fibre(f: f64, r: f64, z0: f64, k0: f64, rho0: f64) -> (C, C) {
     let x = f * rho0 / 1.1555 / r;
     let za = z0 * C::new(1.0 + 0.0855 * x.powf(-0.754), -0.0765 * x.powf(-0.732));
     let ka = k0 * C::new(1.0 + 0.1472 * x.powf(-0.577), -0.1734 * x.powf(-0.595));
@@ -95,7 +99,7 @@ fn fibre(f: f64, r: f64, z0: f64, k0: f64, rho0: f64) -> (C, C) {
 }
 
 /// Solve `m·x = b` in place by Gaussian elimination with partial pivoting; None if singular.
-fn solve(mut m: Vec<Vec<C>>, mut b: Vec<C>) -> Option<Vec<C>> {
+pub(crate) fn solve(mut m: Vec<Vec<C>>, mut b: Vec<C>) -> Option<Vec<C>> {
     let n = b.len();
     for col in 0..n {
         let p = (col..n).max_by(|&a, &c| m[a][col].norm().total_cmp(&m[c][col].norm()))?;
@@ -142,6 +146,12 @@ impl Silencer {
         let rho0 = gas.rho;
         let z0 = rho0 * gas.c;
         let pf = self.perforate;
+        // the fibre's inner radius: the perforate's, or the lining's face with air before it
+        let rg = match (self.resistivity, self.lining_m) {
+            (Some(_), Some(d)) if r2 - d > r1 => r2 - d,
+            _ => r1,
+        };
+        let gap = rg > r1;
         let (zt, kt, zp) = match self.resistivity {
             // air behind the perforate; a vanishing loss keeps the plane mode off kr = 0
             None => {
@@ -152,7 +162,12 @@ impl Silencer {
             }
             Some(res) => {
                 let (zt, kt) = fibre(f, res, z0, k0, rho0);
-                let corr = 1.0 + zt * kt / (z0 * k0);
+                let corr = if gap {
+                    // air behind the perforate
+                    C::new(2.0, 0.0)
+                } else {
+                    1.0 + zt * kt / (z0 * k0)
+                };
                 let zp = (C::new(0.006, 0.0)
                     + C::i() * k0 * (pf.wall_m + 0.375 * pf.hole_m * corr))
                     / pf.porosity;
@@ -169,11 +184,33 @@ impl Silencer {
             let b1 = bessel01(kq * r1);
             (kq, q, b1)
         };
+        // with an air gap: the gap's field a·J₀(kr·r) + b·Y₀(kr·r) meets the fibre's
+        // (J₀ − q·Y₀)(kq·r) at rg, pressure and p_r/ρ continuous there
+        let gap_ab = |kr: C| {
+            let kq = ktr(kr);
+            let q = {
+                let b2 = bessel01(kq * r2);
+                b2[1] / b2[3]
+            };
+            let bf = bessel01(kq * rg);
+            let p = bf[0] - q * bf[2];
+            let w_ = (rho0 * kq / (rhot * kr)) * (bf[1] - q * bf[3]);
+            let ba = bessel01(kr * rg);
+            let det = ba[0] * ba[3] - ba[2] * ba[1];
+            let a = (p * ba[3] - ba[2] * w_) / det;
+            let b = (ba[0] * w_ - ba[1] * p) / det;
+            (kq, q, a, b)
+        };
         let g = |s: C| {
             let kr = s.sqrt();
+            let a = bessel01(kr * r1);
+            if gap {
+                let (_, _, ga, gb) = gap_ab(kr);
+                let f_ = (ga * a[0] + gb * a[2]) / (ga * a[1] + gb * a[3]);
+                return a[0] + C::i() * zp * (kr / k0) * a[1] - a[1] * f_;
+            }
             let (kq, q, b1) = chamber(kr);
             let f_ = (b1[0] - q * b1[2]) / (b1[1] - q * b1[3]);
-            let a = bessel01(kr * r1);
             a[0] + C::i() * zp * (kr / k0) * a[1] - (rhot * kr / (rho0 * kq)) * a[1] * f_
         };
         // roots in s = kr²: Newton from the local minima of |G| over a grid of axial
@@ -192,8 +229,8 @@ impl Silencer {
                 *cell = (s, if v.is_finite() { v } else { f64::INFINITY });
             }
         }
-        let a1 = std::f64::consts::PI * r1 * r1;
-        let a2 = std::f64::consts::PI * (r2 * r2 - r1 * r1);
+        let a1 = std::f64::consts::PI * rg * rg;
+        let a2 = std::f64::consts::PI * (r2 * r2 - rg * rg);
         let kx_eff2 = (k0 * k0 * a1 / rho0 + kt * kt * a2 / rhot) / (a1 / rho0 + a2 / rhot);
         let mut cand: Vec<C> = [1.0, 0.9, 1.1]
             .iter()
@@ -206,6 +243,38 @@ impl Silencer {
                     && (i - 1..=i + 1).all(|a| (j - 1..=j + 1).all(|b| v <= grid[a][b].1))
                 {
                     cand.push(grid[i][j].0);
+                }
+            }
+        }
+        if gap {
+            // the gap's own waves travel near k0, slowed little: a finer grid of kx 0.3–3 k0
+            // (the coarse one merges them with the airway's)
+            for m in [0.7, 0.8, 0.9, 0.95, 0.99, 1.0, 1.01, 1.05, 1.1, 1.2, 1.3] {
+                cand.push(k0 * k0 * C::new(1.0 - m, 1e-3));
+            }
+            let (nr, ni) = (109, 41);
+            let fine: Vec<Vec<(C, f64)>> = (0..ni)
+                .map(|i| {
+                    let xi = k0 * (-1.0 + 1.02 * i as f64 / (ni - 1) as f64);
+                    (0..nr)
+                        .map(|j| {
+                            let xr = k0 * (0.3 + 2.7 * j as f64 / (nr - 1) as f64);
+                            let kx = C::new(xr, xi);
+                            let s = k0 * k0 - kx * kx;
+                            let v = g(s).norm();
+                            (s, if v.is_finite() { v } else { f64::INFINITY })
+                        })
+                        .collect()
+                })
+                .collect();
+            for i in 1..ni - 1 {
+                for j in 1..nr - 1 {
+                    let v = fine[i][j].1;
+                    if v.is_finite()
+                        && (i - 1..=i + 1).all(|a| (j - 1..=j + 1).all(|b| v <= fine[a][b].1))
+                    {
+                        cand.push(fine[i][j].0);
+                    }
                 }
             }
         }
@@ -259,9 +328,34 @@ impl Silencer {
             .map(|i| r1 * i as f64 / (N_RADIAL - 1) as f64)
             .collect();
         let rb: Vec<f64> = (0..N_RADIAL)
-            .map(|i| r1 + (r2 - r1) * i as f64 / (N_RADIAL - 1) as f64)
+            .map(|i| rg + (r2 - rg) * i as f64 / (N_RADIAL - 1) as f64)
             .collect();
+        let rgap: Vec<f64> = (0..N_RADIAL)
+            .map(|i| r1 + (rg - r1) * i as f64 / (N_RADIAL - 1) as f64)
+            .collect();
+        // a mode's pressure over the airway, the fibre and the gap (empty without one)
         let psi = |kr: C| {
+            if gap {
+                let (kq, q, ga, gb) = gap_ab(kr);
+                let a1 = bessel01(kr * r1);
+                let lam = a1[1] / (ga * a1[1] + gb * a1[3]);
+                let pa: Vec<C> = ra.iter().map(|&r| j0(kr * r)).collect();
+                let pb: Vec<C> = rb
+                    .iter()
+                    .map(|&r| {
+                        let b = bessel01(kq * r);
+                        lam * (b[0] - q * b[2])
+                    })
+                    .collect();
+                let pg: Vec<C> = rgap
+                    .iter()
+                    .map(|&r| {
+                        let b = bessel01(kr * r);
+                        lam * (ga * b[0] + gb * b[2])
+                    })
+                    .collect();
+                return (pa, pb, pg);
+            }
             let (kq, q, b1) = chamber(kr);
             let c3 = (rhot * kr / (rho0 * kq)) * bessel01(kr * r1)[1] / (b1[1] - q * b1[3]);
             let pa: Vec<C> = ra.iter().map(|&r| j0(kr * r)).collect();
@@ -272,7 +366,7 @@ impl Silencer {
                     c3 * (b[0] - q * b[2])
                 })
                 .collect();
-            (pa, pb)
+            (pa, pb, Vec::new())
         };
         let alpha: Vec<f64> = std::iter::once(0.0)
             .chain(J1_ZEROS.iter().map(|z| z / r1))
@@ -288,7 +382,7 @@ impl Silencer {
                 if k.im > 0.0 { -k } else { k }
             })
             .collect();
-        let pc: Vec<(Vec<C>, Vec<C>)> = modes.iter().map(|m| psi(m.0)).collect();
+        let pc: Vec<(Vec<C>, Vec<C>, Vec<C>)> = modes.iter().map(|m| psi(m.0)).collect();
         let kx_c: Vec<C> = modes.iter().map(|m| m.1).collect();
         let prod = |a: &[C], b: &[C]| -> Vec<C> { a.iter().zip(b).map(|(x, y)| x * y).collect() };
         let na = N_AIRWAY;
@@ -306,8 +400,14 @@ impl Silencer {
             .map(|m| {
                 (0..nc)
                     .map(|n| {
+                        let in_gap = if gap {
+                            trapezoid(&prod(&pc[n].2, &pc[m].2), &rgap) / rho0
+                        } else {
+                            C::new(0.0, 0.0)
+                        };
                         trapezoid(&prod(&pc[n].0, &pc[m].0), &ra) / rho0
                             + trapezoid(&prod(&pc[n].1, &pc[m].1), &rb) / rhot
+                            + in_gap
                     })
                     .collect()
             })
@@ -520,12 +620,25 @@ pub fn graphic_eq(target_db: &[f64], fs: f64) -> Cascade {
 /// function of those, so a remembered one is the same, bit for bit; an engine rebuilt after an
 /// edit that leaves a silencer alone takes it from here instead of solving it again.
 #[derive(Debug, Clone, Default)]
-pub struct EqMemo(Vec<([u64; 10], Cascade)>);
+pub struct EqMemo(Vec<([u64; 11], Cascade)>);
 
 /// How many designs a memo keeps (the oldest goes first): a few engines' silencers.
 const MEMO_KEEP: usize = 32;
 
 impl EqMemo {
+    /// The design remembered under `key`, or `design()` remembered now.
+    pub(crate) fn remember(&mut self, key: [u64; 11], design: impl FnOnce() -> Cascade) -> Cascade {
+        if let Some((_, eq)) = self.0.iter().find(|(k, _)| *k == key) {
+            return eq.clone();
+        }
+        let eq = design();
+        if self.0.len() >= MEMO_KEEP {
+            self.0.remove(0);
+        }
+        self.0.push((key, eq.clone()));
+        eq
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -546,6 +659,7 @@ impl Silencer {
             self.perforate.porosity,
             self.perforate.wall_m,
             self.perforate.hole_m,
+            self.lining_m.unwrap_or(-1.0),
             gas.c,
             gas.rho,
             fs,
@@ -565,10 +679,15 @@ impl Silencer {
     /// The silencer's transmission as an equalizer at `fs`: −TL at [`eq_points`] in `gas`
     /// (a point the matching fails on takes its neighbour's).
     pub fn transmission_eq(&self, gas: Gas, fs: f64) -> Cascade {
-        let mut t: Vec<Option<f64>> = eq_points(fs)
-            .iter()
-            .map(|&f| self.transmission_loss_db(f, gas).map(|tl| -tl))
-            .collect();
+        loss_eq_of(|f| self.transmission_loss_db(f, gas), fs)
+    }
+}
+
+/// The equalizer of a transmission loss `tl` (dB, None where it fails) at [`eq_points`] of `fs`:
+/// a point that fails takes its neighbour's.
+pub(crate) fn loss_eq_of(tl: impl Fn(f64) -> Option<f64>, fs: f64) -> Cascade {
+    {
+        let mut t: Vec<Option<f64>> = eq_points(fs).iter().map(|&f| tl(f).map(|tl| -tl)).collect();
         for i in 1..t.len() {
             if t[i].is_none() {
                 t[i] = t[i - 1];
@@ -668,6 +787,7 @@ mod tests {
             len: 0.2572,
             resistivity,
             perforate: Perforate::default(),
+            lining_m: None,
         }
     }
     const AIR: Gas = Gas { c: 343.0, rho: 1.2 };
@@ -768,6 +888,7 @@ mod tests {
             len: 0.4,
             resistivity: Some(16_000.0),
             perforate: Perforate::default(),
+            lining_m: None,
         };
         let fs = 96_000.0;
         let eq = s.transmission_eq(gas, fs);
@@ -776,6 +897,54 @@ mod tests {
             let r = eq.response_db(f, fs);
             assert!(r <= 1e-6, "{f:.0} Hz: {r:.2} dB");
         }
+    }
+
+    #[test]
+    fn a_can_lined_at_its_wall_behind_an_air_gap_loses_as_the_prototype_does() {
+        // a road box of 16 L over 0.45 m (Ø 0.2128 m) on a 50 mm perforated pipe, lined 41.7 mm
+        // deep at its wall (16 kPa·s/m²), air between the pipe and the lining, tail gas: the
+        // independent prototype (papers/silencers/lining-study/modal2d_gap.py, 400-point
+        // quadrature, a fine grid of axial wavenumbers 0.3–3 k0 seeding the gap's waves) reads
+        // 12.54 / 15.32 / 19.68 / 34.69 / 57.06 dB at 100 / 200 / 500 / 1000 / 2000 Hz
+        let gas = Gas {
+            c: 500.0,
+            rho: 0.567_42,
+        };
+        let s = Silencer {
+            r1: 0.025,
+            r2: 0.1064,
+            len: 0.45,
+            resistivity: Some(16_000.0),
+            perforate: Perforate::default(),
+            lining_m: Some(0.0417),
+        };
+        for (f, want) in [
+            (100.0, 12.54),
+            (200.0, 15.32),
+            (500.0, 19.68),
+            (1000.0, 34.69),
+            (2000.0, 57.06),
+        ] {
+            // within 0.5 dB and 1 % (100 radial points here against the prototype's 400)
+            let got = s.transmission_loss_db(f, gas).unwrap();
+            assert!(
+                (got - want).abs() < 0.5 + 0.01 * want,
+                "{f} Hz: {got:.2} vs {want}"
+            );
+        }
+        // a lining as deep as the annulus is the packed can, bit for bit
+        let full = Silencer {
+            lining_m: Some(0.1064 - 0.025),
+            ..s
+        };
+        let packed = Silencer {
+            lining_m: None,
+            ..s
+        };
+        assert_eq!(
+            full.transmission_loss_db(500.0, gas),
+            packed.transmission_loss_db(500.0, gas)
+        );
     }
 
     #[test]

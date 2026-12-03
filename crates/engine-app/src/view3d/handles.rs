@@ -845,6 +845,7 @@ mod tests {
             tube_diameter_m: 0.05,
             packing_resistivity: 16_000.0,
             packing_porosity: 0.95,
+            lining_m: 0.0,
         };
         let pipe = Segment::Pipe {
             length_m: 0.3,

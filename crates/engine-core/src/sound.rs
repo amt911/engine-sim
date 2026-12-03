@@ -56,9 +56,9 @@ pub struct SoundDef {
     /// 1 = physical, 0 = off.
     pub valve_jet: f64,
     /// Flow noise at the exhaust's abrupt area expansions ([`crate::jet_noise::DuctJet`]):
-    /// vortex shedding and shear-layer mixing where the flow separates, W = K·ρ·A·U⁴/c (Davies &
-    /// Holland 1999 §4) at each site's own instantaneous flow. 1 = that law at the one
-    /// calibrated K, 0 = off.
+    /// the wake of each step, Nelson & Morfey's dipole from its pressure loss
+    /// ([`crate::flow_noise::expansion_power_w`]), at each site's own instantaneous flow.
+    /// 1 = that measured law, 0 = off.
     pub duct_flow: f64,
     /// Main bearings struck across their oil clearance at each load reversal, heard through
     /// the block ([`crate::mechanical`]): 1 = the measured petrol engine's mechanical noise

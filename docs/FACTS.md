@@ -925,3 +925,119 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
     1500 (it stalls at 1200).
   - Result: bridge-port idle pulse std 4.9 dB, slow modulation −15 dB (inside the recordings); the
     RENESIS stays smooth (1.3 dB), as Ohkubo's side-port engine is.
+- **Flat-plane V8: too quiet an exhaust was the wind (2026-12-01)**. The user heard "mucho viento".
+  Same-engine measurement (`same_engine.py --fpr 2`, held 6600 / 8000 rpm WOT): main wind −17.4 /
+  −17.0 dB, lowmid −8.7 / −6.5; five stock 458 clips (`yt/f458`) wind −31 … −39, lowmid −4 … −10
+  at 6–9 krpm. The block's mechanical sources are not inflated (Lalor SAE 800402); the exhaust was
+  quiet next to them. ISO 5130 stationary (0.5 m, 45°, 6750 rpm no load, `examples/stationary`
+  scratch): main 86.4 dB(A) at the exhaust, block 84.8; a stock 458 reads about 108 (owners'
+  figure, no certificate in hand).
+  - The 458's parts list (Eurospares group 0016, Speciale / Spider) has right and left catalysts,
+    connector pipes and rear silencers, no centre box; each rear silencer is bypassed by its own
+    valve under load (owners: about 3000 rpm). The road rule (`road_exhaust`, a centre box and
+    1.8 m of pipe) is a front-engined car's.
+  - Per-bank valved rear box on the road rule's path: ISO 95.4 dB(A) (the silencer path in
+    parallel still takes half the wave at the split). Mid-engine path (`mid_engine_exhaust`, all
+    ten swept volumes in the rear box) plus valve: ISO 110.5 dB(A) on the waveguide, 103.4 on FV.
+  - Wind with that exhaust: waveguide −14.9 / −15.5 (its steepened fronts fill 2–8 kHz: 99.6 dB
+    there at ISO against 75.6 on FV), FV −21.7 / −25.6; lowmid on FV −14.5 / −16.3 (less residual
+    than the recordings). FV costs the preset about +50 % CPU at Medium and High.
+  - With FV pipes the jet net never got the engine speed, so its bypass valves stayed shut (the
+    LFA's at Ultra too): fixed.
+- **Duct flow noise from Nelson & Morfey, not a fitted K (2026-12-01, `fix/duct-flow-nelson-morfey`)**:
+  `DuctJet` takes each abrupt expansion's plane-wave power from its own wake
+  (`flow_noise::expansion_power_w`: Borda–Carnot loss as Oldham & Ukpoho's obstruction, K²(St)
+  of their Fig. 9, summed over third octaves below the wide pipe's cut-on) instead of
+  W = K·ρ·A·U⁴/c with K = 2.5·10⁻⁵, one point fitted to Davies & Holland's 107 dB(A) that
+  FINDINGS 2026-11-15 already showed the jet cannot make. 50 → 100 mm at 100 m/s: 0.79 mW against
+  K's 4.09 mW (−7.1 dB); σ 0.5 about −16 dB. The flat-plane V8's wind (same-engine measure,
+  `scripts/realism/same_engine.py`) moves −17.4 → −18.1 dB at 6600 and −17.0 → −17.9 at 8000;
+  five stock 458 clips read −24 … −40 (median ≈ −30). Each stochastic source alone at 8000 WOT
+  (all others off, `scratch-refs/rot/wind/solo`): duct flow −19.3, piston slap −20.3, main
+  bearings −22.2, combustion jitter −24.6, flow noise −30.7, valvetrain −35.5, steepening −36.2,
+  valve jets −37.2; all off −42. The bridge-port 13B's wind is inside its own recordings
+  (held 6–9 krpm −6 … −9 against six dyno pulls −5 … −21, median ≈ −11): its broadband is the
+  steepened, jittered blowdown (steepening off: −7.5 → −22 dB floor, and the total +12.6 dB).
+- **Road silencers hold the rule's volume, lined as measured (2026-12-02, `feat/per-bank-bypass`)**:
+  packed 41.7 mm round the pipe in a can no bigger than the packing, the road boxes lost the rule's
+  ten swept volumes and with them the low orders' loss at low speed: full-load dB(A) at the
+  listener rose at the bottom of the range (K20A 4200 rpm +2.6, EJ25 3100 rpm +6.2, Renesis
+  4500 rpm +9.6) and stayed at the top, so the crescendo fell under 3 dB(A)/octave (K20A +2.1,
+  EJ25 +2.3, Renesis −1.4). The box now keeps its rule volume (centre 2, rear 8 swept volumes; a
+  mid-engined rear box all 10) as a can lined 41.7 mm deep at its wall round an open airway
+  (`road_silencer`); a can too narrow for an airway wider than the pipe packs round the pipe.
+  physgate then passes whole on all three (crescendo K20A +5.0, EJ25 +6.4, Renesis +8.0), the
+  low-speed levels back to main's, the K20A's firing order at 8100 rpm 5 dB above the packed
+  boxes'. What sets the K20A's full-load level is not its firing order (it falls 18 dB from 4200
+  to 8100 rpm) but the rest between the first four firing harmonics (`scratch-refs/rot/py/orders.py`).
+- **The LFA's tips refit to 80 mm (2026-12-02)**: with the catalysts' cones the LFA's orders read
+  11.7 dB RMS off the real car's (ratchet 11.0). Grid within the user's approved ranges
+  (`scratch-refs/rot/lfafit`): primaries 0.60–0.90 m at 60 mm tips 11.7–15.4 (0.80 best); tips at
+  0.80 m: 55 mm 12.2, 60 11.7, 70 11.1, 75 10.9, 80 10.6 (the lower tip's wool kept 20 mm deep).
+  Adopted 80 mm, primaries unchanged.
+- **The flat-plane V8's lift-off burst is the FV exhaust's own gas dynamics (2026-12-02)**: the drive
+  render's +2.7 dB(A) at 7.55–7.70 s (lift at 7.5 s) stays with the intake, the mechanical
+  sources, the free jet, the valve jets or the duct flow off (each ±0.3 dB) and with the bypass
+  valve held open (longer: it is the valve's closing that ends it). Against the pull it carries
+  +1…+4 dB at 250 Hz–2 kHz and +7…+8 dB at 4–8 kHz. Lifting from the limiter, motoring at
+  25–35 kPa reads only ~2 dB under firing (unweighted), at 100 kPa ~7 dB under.
+- **Road boxes are lined circular chambers with offset ports (2026-12-02, `chamber3d.rs`)**: straight
+  axisymmetric cans pass 2.9–8 kHz down their axis (a rigid Ø213 mm can on 50 mm pipes loses only
+  0–4 dB above its (0,1) cut-on, 2866 Hz). Ports on opposite sides, on the (0,1) mode's nodal circle
+  (0.6276 of the air radius), stop it (< −20 dB at 2.8–3.2 kHz). The lined chamber's own trade:
+  its first dome (≈ 21 dB at 150–300 Hz for the K20A's rear box) and its lined pass band (≈ 13 dB
+  at 400 Hz) sit on a four-cylinder's firing tone near 7000 rpm, so the firing line falls 5 dB under
+  its 4th harmonic there (inline4 6700 rpm: −2.9 → −7.8 dB re the strongest firing harmonic).
+  A box too narrow for its lining (air ≤ pipe) stays a packed round pipe of the rule's volume:
+  widening it to 41.7 mm of packing grew the single's centre box 3.6× (wind regress).
+- **vw-sdi's wind regress is relative (2026-12-02)**: its 2–8 kHz level is the same as main's to
+  0.1 dB at every held speed; the rear chamber takes 1–2 dB of the total at 2400–3800 rpm, so the
+  residual reads higher against it.
+- **Yasuda's production silencer by 3D modes (2026-12-02, `muffler3d.rs`, `Segment::ThreeChamber`)**: Yasuda et al.
+  2010's commercial four-cylinder box is the rule's can (Ø200 × 450 mm) cut into three chambers
+  (140/150/160 mm), the gas reversing through three tubes. By 3D modes (chamber impedances from
+  the closed duct's Green's function, tubes as plane-wave ducts, one nodal network; tubes 120°
+  apart on half the radius so narrow cans hold them), hot gas: 10–16 dB at 150–270 Hz, 27–35 at
+  300–1000 Hz, 34–61 at 1.7–5.6 kHz, 17–28 at 6–9 kHz; Helmholtz peak 116 Hz vs his measured
+  123 Hz notch (the modes do not see the tubes' ~5 % of chamber 3). Fits D ≥ 2.15 pipes: every
+  rule rear box (the cross-plane V8's at 2.30). A TL evaluation is ~6 ms, the 2D wool sleeve
+  22 ms (taken at band centres only); designs are cached per process.
+  As the rule's rear box (gates `yas1`) it fixed inline4's fundamental but its rigid chambers
+  let 6–9 kHz through (wind over main: K20A −14.9→−12.9, K20C1, single, EJ25, vw-sdi
+  −30.1→−24.5) and its Helmholtz notch (Yasuda's, near 3700 rpm) failed the fundamental of
+  K20C1, K20A-tuned and vw-sdi: the user chose "whatever is more realistic", and against the real
+  recordings the lined chamber fails less. The rule keeps the lined chamber; the box is the
+  editor's "Add production box".
+- **Motoring is as loud as firing in the FV exhaust (2026-12-02)**: held 6800 rpm closed throttle
+  (plenum 22 kPa) the flat V8's port carries 3454 Pa rms above 3 kHz against 1520 at full load,
+  spread over the whole cycle (waves rattling in the primaries, not one valve event); radiated
+  above 3 kHz only 2.5 dB under full load, 43 % of 4–8 kHz in engine-order lines (full load 8 %).
+  Main is the same (held closed throttle 0.3–3.8 dB under full load in every band). The 458's
+  short open bypass lets it out as the drive's lift-off burst (+2.7 dB(A) at 7.62 s, plenum
+  31→25 kPa, no firing). Not the port film, afterburn, the synthesized sources, the junction to
+  the linear duct (continuous in pressure) or `gas_temperature`.
+  The preset keeps the road rule's exhaust (waveguide) until the FV exhaust follows the load;
+  the 458's own is `EngineDef::with_458_exhaust()` (user, 2026-12-02: separate, then research).
+- **The flat-plane V8's road exhaust holds a firing-order trough (2026-12-02)**: held at full
+  load (waveguide, road rule), the 4th order's level from cylinder 1's exhaust port to the tail
+  falls about 20 dB between 4500 and 6100–6300 rpm (≈ 410 Hz, collector gas 780 K), and the
+  source does not (port pressure peaks at 5400–5700). It needs both the catalyst and the boxes'
+  loss: without the catalyst the radiated order is flat within 4 dB over 4500–7300; with the
+  boxes as plain pipes there is no trough at 5900–6300; boxes as unlined expansions (reflecting)
+  move it to 5400–6000 rather than remove it. Shortening the collector or the pipe to the
+  catalyst by 0.2 m moves it to about 6900 rpm and halves it; primaries 0.45 → 0.35 m move it to
+  7300 and deepen it; the LFA's ±3 cm primary deviations leave it. Main has it too (the order
+  drops 11 dB from 5200 to 5900): main's packed rear can buried the firing order 10 dB, so the
+  full-load dB(A) followed the rest; the lined chamber passes the order and the trough sets the
+  crescendo (−0.9 dB(A)/octave, lift −2.8, both physgate failures). The flat V8 keeps the packed
+  rear can (`EngineDef::with_packed_rear_box`) until the trough is understood (user, 2026-12-02).
+  Probe: `target/scratch-refs/rot/trough_probe.rs` (local, an engine-core example while run).
+- **Why the flat-plane V8's echo rose on the branch (2026-12-03)**: `blind2.py` echo median 14.2
+  on main, 17.4 here (worst bin +2.1 dB over the real maximum, main −1.8). Bisected with main's
+  YAML on each binary: clean at 5a58e20, raised at ad0b6e3 (duct flow noise from Nelson &
+  Morfey's measured wake instead of the fitted constant). `sound.duct_flow: 0` leaves it raised
+  too: the quieter measured wake no longer masks the deterministic echo of the identical
+  primaries (see the 458 entry: 1.50 ms off four equal valve ends). The catalyst's cones add
+  the bin-3 echo and the hnr rise. The LFA's ±3 cm deviations take the median to 16.0, bins 5–6
+  still over the ratchet. Most other presets' echo fell on the branch (EJ25 +3.4 → −5.0, SDI
+  +1.4 → −0.6 over the real maximum).

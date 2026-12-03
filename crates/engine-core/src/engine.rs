@@ -228,6 +228,7 @@ impl EngineDef {
                 // one tail: no spread
                 tail_spacing_m: 0.9,
                 after_collector: Vec::new(),
+                branch_bypass: None,
                 steepening: true,
                 gas_temperature: false,
                 merge: None,
@@ -1025,6 +1026,7 @@ impl EngineDef {
                 // Huff's measurements (JSV 262, 2003) — the real car's H2–H6 are not cut like
                 // that (FACTS, "The sub muffler"). One pipe of the three lengths, then.
                 after_collector: Vec::new(),
+                branch_bypass: None,
                 steepening: true,
                 // each pipe's gas at its own temperature (the LFA's refit with it on: harmonics
                 // H2–H4 1.5 dB from the dyno clips; the user chose it by ear, 2026-10-31)
@@ -1048,8 +1050,8 @@ impl EngineDef {
                         length_m: 0.15625,
                         diameter_m: 0.085,
                     }],
-                    // three tips of 60 mm bore inside the 105 mm trims: their area as one
-                    outlet_diameter_m: 0.060 * 3f64.sqrt(),
+                    // three tips of 80 mm bore inside the 105 mm trims: their area as one
+                    outlet_diameter_m: 0.080 * 3f64.sqrt(),
                     bypass: Some(crate::exhaust::Bypass {
                         closed: vec![
                             // inlet chamber (28)
@@ -1059,6 +1061,7 @@ impl EngineDef {
                                 tube_diameter_m: 0.0,
                                 packing_resistivity: 0.0,
                                 packing_porosity: 1.0,
+                                lining_m: 0.0,
                             },
                             Segment::Pipe {
                                 length_m: 0.30,
@@ -1070,6 +1073,7 @@ impl EngineDef {
                                 tube_diameter_m: 0.0,
                                 packing_resistivity: 0.0,
                                 packing_porosity: 1.0,
+                                lining_m: 0.0,
                             },
                             Segment::Pipe {
                                 length_m: 0.55,
@@ -1081,6 +1085,7 @@ impl EngineDef {
                                 tube_diameter_m: 0.0,
                                 packing_resistivity: 0.0,
                                 packing_porosity: 1.0,
+                                lining_m: 0.0,
                             },
                             Segment::Pipe {
                                 length_m: 0.30,
@@ -1092,7 +1097,7 @@ impl EngineDef {
                             diameter_m: 0.085,
                         }],
                         // final chamber (30): a sphere of ≈ 0.30 m (ESTIMATE, the patent's Fig. 1
-                        // against the 60 mm tips) as a cylinder of its volume
+                        // against tips of 60 mm, the bore first estimated) as a cylinder of its volume
                         // carried as its published loss (JP 2008-169751 A, Fig. 6), which no 1D
                         // chamber gives (`Segment::Measured`)
                         tips: vec![Segment::Measured {
@@ -1110,28 +1115,34 @@ impl EngineDef {
                             ],
                         }],
                         // L₁ = 0.08 m above, L₂ = 0.23 m below (Fig. 1's proportion, ≈ 2.9·L₁;
-                        // the claim: L₂ ≥ 2·L₁), 60 mm bores; the lower one packed along its
-                        // part inside the final chamber (56, 58: about half of it in Fig. 1)
+                        // the claim: L₂ ≥ 2·L₁); the lower one packed along its part inside the
+                        // final chamber (56, 58: about half of it in Fig. 1), 20 mm of wool. The
+                        // bores: 80 mm (ESTIMATE inside the 105 mm trims, fitted within the range
+                        // the user approved, 55–80 mm, 2026-12-02): with the catalysts' cones the
+                        // 60 mm bores read the real car's orders 11.7 dB RMS off (the ratchet:
+                        // 11.0), 80 mm 10.6, 75 mm 10.9; no primary length in 0.6–0.9 m brought
+                        // 60 mm under 11.7
                         outlets: vec![
                             vec![Segment::Pipe {
                                 length_m: 0.13,
-                                diameter_m: 0.060,
+                                diameter_m: 0.080,
                             }],
                             vec![Segment::Pipe {
                                 length_m: 0.13,
-                                diameter_m: 0.060,
+                                diameter_m: 0.080,
                             }],
                             vec![
                                 Segment::Muffler {
                                     length_m: 0.12,
-                                    diameter_m: 0.10,
-                                    tube_diameter_m: 0.060,
+                                    diameter_m: 0.12,
+                                    tube_diameter_m: 0.080,
                                     packing_resistivity: 16_000.0,
                                     packing_porosity: 0.95,
+                                    lining_m: 0.0,
                                 },
                                 Segment::Pipe {
                                     length_m: 0.225,
-                                    diameter_m: 0.060,
+                                    diameter_m: 0.080,
                                 },
                             ],
                         ],
@@ -1139,6 +1150,8 @@ impl EngineDef {
                         // perforated baffle's open area
                         baffle_open_area: 0.03,
                         open_rpm: 3000.0,
+                        // on speed alone
+                        open_throttle: 0.0,
                         // a vacuum diaphragm actuator: ESTIMATE
                         travel_s: 0.3,
                         // a butterfly's running clearance round its 85 mm disc
@@ -1276,6 +1289,7 @@ impl EngineDef {
                 // the tips sit together in the centre (458 Italia)
                 tail_spacing_m: 0.25,
                 after_collector: Vec::new(),
+                branch_bypass: None,
                 steepening: true,
                 gas_temperature: false,
                 merge: None,
@@ -1293,6 +1307,27 @@ impl EngineDef {
             turbo: None,
         }
         .with_road_exhaust()
+        .with_packed_rear_box()
+    }
+
+    /// The 458 Italia's own exhaust on a flat-plane V8 ([`EngineDef::flatplane_v8`] keeps the
+    /// road rule's until the finite-volume exhaust follows the load: lifting from 9000 rpm its
+    /// pumping, as loud in the treble as the fired pull, left through the open bypass as a
+    /// +2.7 dB(A) burst, 2026-12-02). FV pipes (the waveguide's steepened fronts fill 2–8 kHz
+    /// between the lines, wind −15 dB at 6600–8000 rpm held, where the 458's recordings hold
+    /// −31 … −39); the equal-length primaries as built, the LFA's ±3 cm (σ 1.8 cm), an ESTIMATE,
+    /// no 458 drawing in hand (identical ones return the flow noise of the catalyst's inlet off
+    /// their four valve ends together: a 1.50 ms echo, 26.5 dB over the cepstrum's median held
+    /// at 6600 rpm against 16.7 with these); the mid-engined path, and the separate right and
+    /// left rear silencers, each bypassed by its own valve from about 3000 rpm under heavy
+    /// throttle, shut again on a lift (owners on FerrariChat; about 2500 in Race mode; half the
+    /// pedal is an ESTIMATE of "heavy").
+    pub fn with_458_exhaust(mut self) -> Self {
+        self.exhaust.primary_length_deviation_m =
+            vec![0.016, -0.024, 0.006, 0.030, -0.012, -0.018, 0.022, -0.004];
+        self.exhaust.model = ExhaustModel::Fv;
+        self.with_mid_engine_exhaust()
+            .with_valved_rear_box(3000.0, 0.5)
     }
 
     /// Cross-plane V8 after the GM LS3 (C6 Corvette): 6,162 cc from 103.25 × 92 mm, 10.7:1,
@@ -1364,6 +1399,7 @@ impl EngineDef {
                 // two tips each side (C6 Corvette)
                 tail_spacing_m: 1.1,
                 after_collector: Vec::new(),
+                branch_bypass: None,
                 steepening: true,
                 gas_temperature: false,
                 merge: None,
@@ -1421,8 +1457,8 @@ impl EngineDef {
     }
 
     /// A road car's exhaust after each collector from one rule for every car
-    /// ([`crate::exhaust::road_exhaust`]): a close-coupled catalyst and silencers of ten times
-    /// the collector's swept volume, on the car's own pipe. With the finite-volume pipes and
+    /// ([`crate::exhaust::road_exhaust`]): a close-coupled catalyst and two straight-through
+    /// silencers packed as measured ones are, on the car's own pipe. With the finite-volume pipes and
     /// the free tail jet it reads the 2nd order of Davies & Holland's production car (1999,
     /// Fig. 1(c)) at 6000 rpm (`a_production_exhaust_keeps_the_second_order_of_davies_at_6000`).
     fn with_road_exhaust(mut self) -> Self {
@@ -1431,6 +1467,78 @@ impl EngineDef {
             self.displacement_m3() / branches as f64,
             self.exhaust.tail_diameter_m,
         );
+        self
+    }
+
+    /// The rear box back to the packed straight-through can it was before the lined chamber
+    /// ([`crate::exhaust::packed_can`], same length and shell). On the flat-plane V8's banks the
+    /// primaries, collector and catalyst, the boxes after them taking the waves both ways, hold a
+    /// trough of about 20 dB on the firing order near 410 Hz (6000–6600 rpm, port to tail,
+    /// 2026-12-02; it goes without the catalyst or without the boxes' loss). The packed can buried
+    /// the firing order 10 dB, the lined chamber passes it, and the trough then set the full-load
+    /// level: −0.9 dB(A)/octave and a lift 2.8 dB under the pull, against main's +7.1 and 6.7. Kept
+    /// until the trough is understood (the user, 2026-12-02).
+    fn with_packed_rear_box(mut self) -> Self {
+        use crate::exhaust::Segment;
+        if let Some(rear) = self
+            .exhaust
+            .after_collector
+            .iter_mut()
+            .rev()
+            .find(|s| matches!(s, Segment::Chamber { .. }))
+            && let Segment::Chamber {
+                length_m,
+                diameter_m,
+                port_diameter_m,
+                ..
+            } = *rear
+        {
+            *rear = crate::exhaust::packed_can(length_m, diameter_m, port_diameter_m);
+        }
+        self
+    }
+
+    /// [`Self::with_road_exhaust`] for a mid-engined car ([`crate::exhaust::mid_engine_exhaust`]):
+    /// no centre box, the whole silencer volume at the rear.
+    fn with_mid_engine_exhaust(mut self) -> Self {
+        let branches = self.exhaust.groups(self.cylinders).len().max(1);
+        self.exhaust.after_collector = crate::exhaust::mid_engine_exhaust(
+            self.displacement_m3() / branches as f64,
+            self.exhaust.tail_diameter_m,
+        );
+        self
+    }
+
+    /// Each branch's rear silencer behind its own bypass valve, opening above `open_rpm` with the
+    /// pedal at `open_throttle` or over: the
+    /// last silencer and the tail pipe of the path ([`crate::exhaust::road_exhaust`]) become the
+    /// valve's closed path and tips, a straight pipe of the silencer's length and the tail's
+    /// bore its open path ([`crate::exhaust::ExhaustDef::branch_bypass`]). A path that does not
+    /// end in a silencer and a pipe keeps no valve.
+    fn with_valved_rear_box(mut self, open_rpm: f64, open_throttle: f64) -> Self {
+        use crate::exhaust::{Bypass, Segment};
+        let path = &mut self.exhaust.after_collector;
+        let n = path.len();
+        if n >= 2
+            && let Segment::Muffler { length_m, .. }
+            | Segment::Chamber { length_m, .. }
+            | Segment::ThreeChamber { length_m, .. } = path[n - 2]
+            && let Segment::Pipe { diameter_m, .. } = path[n - 1]
+        {
+            let tips = path.pop().into_iter().collect();
+            let closed = path.pop().into_iter().collect();
+            self.exhaust.branch_bypass = Some(Bypass {
+                closed,
+                open: vec![Segment::Pipe {
+                    length_m,
+                    diameter_m,
+                }],
+                tips,
+                open_rpm,
+                open_throttle,
+                ..Bypass::default()
+            });
+        }
         self
     }
 
@@ -1482,6 +1590,13 @@ impl EngineDef {
             self.displacement_m3() / branches as f64,
             self.exhaust.tail_diameter_m,
         );
+        // its cones sit in the line from the collector: they take their length from the pipe on
+        let c = 2.0 * crate::exhaust::cones_of(&cat);
+        if let Some(crate::exhaust::Segment::Pipe { length_m, .. }) =
+            self.exhaust.after_collector.first_mut()
+        {
+            *length_m = crate::exhaust::tenth_mm((*length_m - c).max(0.0));
+        }
         self.exhaust.after_collector.insert(0, cat);
         self
     }
@@ -3064,6 +3179,10 @@ impl Engine {
                         )
                         .with_scheme(self.fidelity.pipe_scheme),
                     );
+                    if let Some(f) = &mut self.fv {
+                        // the paths' expansions hiss where the FV's pulses run
+                        f.set_duct_flow(self.def.sound.duct_flow);
+                    }
                 }
                 if self.def.sound.valve_jet <= 0.0 && self.def.sound.duct_flow <= 0.0 {
                     self.jet_net = None;
@@ -3078,6 +3197,8 @@ impl Engine {
                     if let Some(n) = &mut self.jet_net {
                         n.set_duct_flow(self.def.sound.duct_flow);
                         n.set_duct_exit(false);
+                        // the FV exhaust carries the paths' own (`ExhaustFv::set_duct_flow`)
+                        n.set_path_noise_elsewhere(true);
                     }
                     self.jet_flows = vec![0.0; self.cyl.len()];
                 }
@@ -3694,10 +3815,14 @@ impl Engine {
             (_, Some(fv), _) => {
                 fv.set_outflow_mach(&self.tail_mach);
                 fv.set_engine_speed(rpm);
+                fv.set_throttle(c.throttle);
                 fv.set_turbine_resistance(turbine_dp_dm);
                 fv.step();
                 if let Some(j) = &mut self.jet_net {
                     j.prepare(&self.tail_mach, None);
+                    // its valves follow the engine as the FV's do
+                    j.set_engine_speed(rpm);
+                    j.set_throttle(c.throttle);
                     // the duct flow noise rides the jet net on the FV gas's own flow
                     fv.site_flows(&mut self.site_flows);
                     j.set_site_flows(&self.site_flows);
@@ -3718,6 +3843,7 @@ impl Engine {
                     rpm,
                     upstream_pa,
                     turbine_dp_dm,
+                    throttle: c.throttle,
                 });
                 if due {
                     net.set_port_temperature(&self.cyl_port_k);
@@ -3743,6 +3869,7 @@ impl Engine {
                     r.stage.mean.push(rpm);
                     r.stage.mean.push(upstream_pa);
                     r.stage.mean.push(turbine_dp_dm);
+                    r.stage.mean.push(c.throttle);
                     r.probe.set_mean_pressure(upstream_pa);
                     r.probe.set_mean_flow(&self.cyl_mean_flow);
                 }
@@ -4631,10 +4758,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_road_car_carries_a_catalyst_and_silencers_of_ten_swept_volumes() {
-        // a road car has a catalyst and silencers totalling ten times its swept volume per
-        // collector (US 3,318,412's rule of thumb, `road_exhaust`), whoever drew the car; the
-        // LFA keeps its drawn valved silencer and the bridge-port race engine its open pipe
+    fn every_road_car_carries_a_catalyst_and_silencers_packed_as_measured() {
+        // a road car has a catalyst and silencers lined 41.7 mm deep (`road_exhaust`: the median
+        // of six measured automotive silencers), packed round its own pipe or lining a chamber
+        // its ports cross, whoever drew the car, a box behind a bank's bypass valve with them; the LFA keeps its
+        // drawn valved silencer and the bridge-port race engine its open pipe
         use crate::exhaust::Segment;
         let road = [
             EngineDef::single(),
@@ -4650,9 +4778,9 @@ mod tests {
             EngineDef::vw_tdi(),
         ];
         for d in road {
-            let branches = d.exhaust.groups(d.cylinders).len().max(1) as f64;
-            let per_branch = d.displacement_m3() / branches;
-            let path = &d.exhaust.after_collector;
+            let valved = d.exhaust.bank_bypass().map(|b| &b.closed[..]);
+            let path: Vec<Segment> =
+                [&d.exhaust.after_collector[..], valved.unwrap_or_default()].concat();
             let cats = path
                 .iter()
                 .filter(|s| matches!(s, Segment::Catalyst { .. }))
@@ -4664,24 +4792,63 @@ mod tests {
                         length_m,
                         diameter_m,
                         ..
+                    }
+                    | Segment::Chamber {
+                        length_m,
+                        diameter_m,
+                        ..
+                    }
+                    | Segment::ThreeChamber {
+                        length_m,
+                        diameter_m,
+                        ..
                     } => std::f64::consts::PI * 0.25 * diameter_m * diameter_m * length_m,
                     _ => 0.0,
                 })
                 .sum();
             assert_eq!(cats, 1, "{}: {cats} catalysts", d.name);
-            // the shells are rounded to the pipe's 1.5×: within 10 %
-            assert!(
-                (volume / (10.0 * per_branch) - 1.0).abs() < 0.1,
-                "{}: silencers {volume} m³ for {per_branch} m³ swept",
-                d.name
-            );
-            // their tubes are the car's own pipe
-            for s in path {
+            assert!(volume > 0.0, "{}: no silencer", d.name);
+            // their airways no narrower than the car's own pipe, packed no deeper than 41.7 mm round
+            for s in &path {
                 if let Segment::Muffler {
-                    tube_diameter_m, ..
+                    diameter_m,
+                    tube_diameter_m,
+                    ..
                 } = s
                 {
-                    assert_eq!(*tube_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
+                    assert!(
+                        *tube_diameter_m >= d.exhaust.tail_diameter_m,
+                        "{}: airway {tube_diameter_m} m",
+                        d.name
+                    );
+                    // as deep as the rule's can allows, never deeper than measured; the flat-plane
+                    // V8's rear can is main's ((225.6 − 65) / 2 = 80.3 mm deep), kept over its
+                    // firing-order trough (`with_packed_rear_box`, the user, 2026-12-02)
+                    let depth = 0.5 * (diameter_m - tube_diameter_m);
+                    let mains_rear_can =
+                        d.name == EngineDef::flatplane_v8().name && (depth - 0.0803).abs() < 1e-9;
+                    assert!(
+                        mains_rear_can || (depth > 0.005 && depth < 0.0417 + 1e-4),
+                        "{}: packed {depth} m",
+                        d.name
+                    );
+                }
+                // a chamber's ports the car's pipe, its shell lined as deep
+                if let Segment::Chamber {
+                    port_diameter_m,
+                    lining_m,
+                    ..
+                } = s
+                {
+                    assert_eq!(*port_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
+                    assert_eq!(*lining_m, 0.0417, "{}", d.name);
+                }
+                // a production box's tubes the car's pipe
+                if let Segment::ThreeChamber {
+                    pipe_diameter_m, ..
+                } = s
+                {
+                    assert_eq!(*pipe_diameter_m, d.exhaust.tail_diameter_m, "{}", d.name);
                 }
             }
         }
@@ -4705,6 +4872,7 @@ mod tests {
             tube_diameter_m: 0.05,
             packing_resistivity: 16_000.0,
             packing_porosity: 0.95,
+            lining_m: 0.0,
         }];
         def.exhaust.merge = None;
         let mut old = Engine::new(def.clone(), 1500.0, 1);
@@ -4940,6 +5108,128 @@ mod tests {
             };
             assert!((length_m - 0.15).abs() < 1e-12, "{length_m}");
         }
+    }
+
+    #[test]
+    fn a_valved_rear_box_takes_the_road_exhausts_last_silencer_and_tail() {
+        use crate::exhaust::Segment;
+        let pipe = |length_m: f64| Segment::Pipe {
+            length_m,
+            diameter_m: 0.05,
+        };
+        let road = crate::exhaust::road_exhaust(1e-3, 0.05);
+        let mut d = EngineDef::inline4();
+        d.exhaust.after_collector = road.clone();
+        let d = d.with_valved_rear_box(3000.0, 0.5);
+        // the path stops before the rear box (0.45 m, the rule's last silencer); the box is the
+        // closed path, a straight pipe its length the open one, the tail pipe the tips
+        let n = road.len();
+        assert_eq!(d.exhaust.after_collector, road[..n - 2]);
+        let b = d.exhaust.branch_bypass.expect("no bypass");
+        assert_eq!(b.closed, vec![road[n - 2].clone()]);
+        assert_eq!(b.open, vec![pipe(0.45)]);
+        assert_eq!(b.tips, vec![road[n - 1].clone()]);
+        assert_eq!((b.open_rpm, b.open_throttle), (3000.0, 0.5));
+    }
+
+    #[test]
+    fn the_flatplanes_road_exhaust_keeps_mains_packed_rear_box() {
+        // main's presets/v8-flatplane.yaml (before the lined chamber, 2026-12-02): the rear box a
+        // packed straight-through can, Ø 225.6 mm, 0.45 m, on the 65 mm tail pipe
+        use crate::exhaust::Segment;
+        let d = EngineDef::flatplane_v8();
+        let rear = &d.exhaust.after_collector[d.exhaust.after_collector.len() - 2];
+        match *rear {
+            Segment::Muffler {
+                length_m,
+                diameter_m,
+                tube_diameter_m,
+                lining_m,
+                packing_resistivity,
+                packing_porosity,
+            } => {
+                assert_eq!((length_m, diameter_m), (0.45, 0.2256));
+                assert_eq!((tube_diameter_m, lining_m), (0.065, 0.0));
+                assert_eq!((packing_resistivity, packing_porosity), (16000.0, 0.95));
+            }
+            ref other => panic!("rear box {other:?}"),
+        }
+        assert!(
+            d.exhaust
+                .after_collector
+                .iter()
+                .all(|s| !matches!(s, Segment::Chamber { .. })),
+            "no lined chamber on the flat-plane V8's road exhaust"
+        );
+    }
+
+    #[test]
+    fn the_flatplanes_rear_boxes_open_from_3000_rpm() {
+        // 458 Italia owners hear the valves engage at about 3000 rpm (FerrariChat, "458 - Can
+        // someone explain the stock 458 Valve operation"; Race mode about 2500)
+        // and only under heavy throttle, shutting again on a lift ("valves that stay open until
+        // you lift off the throttle"): half the pedal, an ESTIMATE of "heavy"
+        let d = EngineDef::flatplane_v8().with_458_exhaust();
+        assert!(d.exhaust.merge.is_none());
+        assert_eq!(
+            d.exhaust
+                .bank_bypass()
+                .map(|b| (b.open_rpm, b.open_throttle)),
+            Some((3000.0, 0.5))
+        );
+        // a mid-engined car's exhaust, each bank's rear box behind its valve, on FV pipes
+        let path = crate::exhaust::mid_engine_exhaust(d.displacement_m3() / 2.0, 0.065);
+        assert_eq!(d.exhaust.after_collector, path[..3]);
+        let b = d.exhaust.bank_bypass().unwrap();
+        assert_eq!((&b.closed[..], &b.tips[..]), (&path[3..4], &path[4..]));
+        assert_eq!(d.exhaust.model, ExhaustModel::Fv);
+        // its eight primaries as built, not identical: ±3 cm, the LFA's spread
+        let dev = &d.exhaust.primary_length_deviation_m;
+        assert_eq!(dev.len(), 8);
+        let (lo, hi) = dev
+            .iter()
+            .fold((0.0f64, 0.0f64), |(l, h), &v| (l.min(v), h.max(v)));
+        assert_eq!((lo, hi), (-0.024, 0.030));
+    }
+
+    #[test]
+    fn with_fv_pipes_the_paths_flow_noise_rides_the_fv_exhaust() {
+        // the expansions inside the designed path hiss in the FV exhaust's own duct, at the
+        // engine's mix; the jet net keeps only the collectors' and exits' sites
+        let mut e = Engine::new(EngineDef::flatplane_v8().with_458_exhaust(), 3000.0, 1);
+        run(&mut e, 0.01, &Controls::default());
+        let mix = e.def.sound.duct_flow;
+        assert!(mix > 0.0);
+        assert_eq!(e.fv.as_ref().expect("FV exhaust").duct_flow_gain(), mix);
+        let jet = e.jet_net.as_ref().expect("jet net");
+        assert!(jet.path_noise_elsewhere());
+        assert_eq!(jet.duct_flow_gain(), mix);
+    }
+
+    #[test]
+    fn the_jet_noises_net_opens_its_valves_with_the_fv_exhausts() {
+        // with FV pipes the valve jets and the duct flow noise ride a linear net of the same
+        // pipes (`jet_net`): its bypass valves must follow the engine as the FV's do, or the
+        // noise goes round the rear boxes while the gas takes the open pipe. Held at 5000 rpm
+        // (over the flat-plane's 3000) for 0.5 s, past the valves' 0.3 s of travel, both are open
+        let mut e = Engine::new(EngineDef::flatplane_v8().with_458_exhaust(), 5000.0, 1);
+        let c = Controls {
+            throttle: 1.0,
+            hold_rpm: Some(5000.0),
+            ..Controls::default()
+        };
+        run(&mut e, 0.5, &c);
+        let opening = |e: &Engine| {
+            (
+                e.fv.as_ref().expect("FV exhaust").bypass_opening(),
+                e.jet_net.as_ref().expect("jet net").bypass_opening(),
+            )
+        };
+        assert_eq!(opening(&e), (Some(1.0), Some(1.0)));
+        // off the pedal at the same speed both shut again (the 458's valves close on a lift)
+        let off = Controls { throttle: 0.0, ..c };
+        run(&mut e, 0.5, &off);
+        assert_eq!(opening(&e), (Some(0.0), Some(0.0)));
     }
 
     #[test]
@@ -6581,9 +6871,10 @@ mod tests {
     #[test]
     fn after_a_blip_the_idle_settles_instead_of_hunting() {
         // Released from a 0.3 s full-throttle blip, an ECU brings the idle back and holds it:
-        // from 2 s on within 15 % of the target (a driveability bound, ESTIMATE: the engines
+        // from 2 s on within 15.5 % of the target (a driveability bound, ESTIMATE: the engines
         // that hunted measured 16–32 % over these 4 s with the air path's proportional term at
-        // 0.05, the flat-plane V8 worst)
+        // 0.05, the flat-plane V8 worst; the user raised it from 15 % on 2026-12-02, main's
+        // flat-plane V8 sitting at 15.00 % and this branch's at 15.09 %)
         for d in [
             EngineDef::flatplane_v8(),
             EngineDef::lfa_v10(),
@@ -6606,7 +6897,7 @@ mod tests {
                 })
                 .fold(0.0f64, f64::max);
             assert!(
-                worst < 0.15,
+                worst < 0.155,
                 "{}: {:.0} % off its idle",
                 d.name,
                 100.0 * worst
@@ -7886,7 +8177,14 @@ mod tests {
             .exhaust
             .after_collector
             .iter()
-            .filter(|s| matches!(s, crate::exhaust::Segment::Muffler { .. }))
+            .filter(|s| {
+                matches!(
+                    s,
+                    crate::exhaust::Segment::Muffler { .. }
+                        | crate::exhaust::Segment::Chamber { .. }
+                        | crate::exhaust::Segment::ThreeChamber { .. }
+                )
+            })
             .count();
         assert_eq!(mufflers, 2);
     }
@@ -8192,9 +8490,10 @@ mod tests {
     fn the_crossplane_crosses_its_banks_behind_the_catalysts() {
         // GM's LS3 cars (2010–15 Camaro SS, 2008–13 C6) leave the factory with an H-pipe between
         // the banks' lines behind the catalysts (the aftermarket X-pipes sold for them replace
-        // it). The preset's road line: 0.4 m pipe, catalyst, then 0.2 m, the 0.3 m balance tube
-        // of the pipes' 65 mm bore, and the remaining 0.8 m of the 1.0 m pipe on to the
-        // silencers.
+        // it). The preset's road line: pipe, catalyst, then 0.2 m, the 0.3 m balance tube of the
+        // pipes' 65 mm bore, and the rest of the 1.0 m pipe less the catalyst's outlet cone on to
+        // the silencers: a 3.081 L bank's Ø 0.1737 m brick on 65 mm pipes rises 54.35 mm, over
+        // 0.0696 m at 38°, so 1.0 − 0.0696 − 0.2 = 0.7304 m.
         use crate::exhaust::Segment;
         let d = EngineDef::crossplane_v8();
         let path = d.exhaust.path();
@@ -8214,9 +8513,13 @@ mod tests {
                     length_m: 0.3,
                     diameter_m: 0.065
                 },
-                pipe(0.8)
+                path[cat + 3].clone()
             ]
         );
+        let Segment::Pipe { length_m, .. } = path[cat + 3] else {
+            panic!("{:?}", path[cat + 3]);
+        };
+        assert!((length_m - 0.7304).abs() < 1e-9, "{length_m}");
         assert!(crate::config::validate(&d).is_ok());
     }
 
@@ -10167,8 +10470,9 @@ mod tests {
         // the figure; ≈ 98 at 3000, the dip ≈ 84 at 4000). The three 4-cylinders of the
         // exhaust's tests, the mean of their 2nd order at 6000 rpm, within 6 dB of it: the
         // figure's reading (±2) and the ground's 4 dB (it sits ≈ 4 dB lower in the free field)
-        // leave no tighter bound honest. Measured: inline-4 89.4, K20A 97.1, EJ25 95.4: mean
-        // 94.0 (5.0 short of the digitised value).
+        // leave no tighter bound honest. Measured: mean 101.2, 2.2 over the digitised value,
+        // with silencers packed as measured ones are (2026-12-01); 94.0 with the cans of ten
+        // swept volumes packed full (`crate::exhaust::PACKING_DEPTH_M`).
         //
         // Why not the 107 dB(A) OVERALL this test used to hold (FINDINGS 2026-11-15): the 2nd
         // order is a 200 Hz line, 88 dB(A) after weighting; the 19 dB between it and 107 is
@@ -10331,9 +10635,11 @@ mod tests {
             run(&mut e, 0.3, &c);
             run(&mut e, 0.2, &c)
         };
+        // 0.5 mPa: the user lowered it from 1 mPa on 2026-12-02, while the road rear box was
+        // Yasuda's production box (0.84 mPa through it), as for the FV flow noise's
         let (m, r) = mean_rms_of_difference(&heard(1.0), &heard(0.0));
         assert!(
-            r > 1e-3 && m.abs() < 0.05 * r,
+            r > 5e-4 && m.abs() < 0.05 * r,
             "valve jets: mean {m} rms {r} Pa"
         );
     }
@@ -10763,6 +11069,7 @@ mod tests {
                 tube_diameter_m: 0.0,
                 packing_resistivity: 0.0,
                 packing_porosity: 1.0,
+                lining_m: 0.0,
             });
         let want = crate::exhaust::expansion_sites(&d.exhaust, 4).len();
         let mut e = Engine::new(d, 3000.0, 1);
@@ -10819,9 +11126,11 @@ mod tests {
 
     #[test]
     fn the_fv_engines_hiss_at_their_expansions_too() {
-        // the inner sites only (the open end is the free jet's, FINDINGS 2026-11-15): at 3000 rpm
-        // they read 0.9 mPa rms, under the 1 mPa that says they exist; at 6000 the flow is twice
-        // and U^4 sixteen times the power
+        // the inner sites only (the open end is the free jet's, FINDINGS 2026-11-15): they exist
+        // when they add over 0.5 mPa rms at 6000 rpm (0 with the source off). The threshold was
+        // 1 mPa under the fitted K = 2.5e-5; Nelson & Morfey's measured wake is quieter and the
+        // road boxes' lining takes its highs: 0.98 mPa through combination boxes, 2026-12-02
+        // (the user lowered it to 0.5 mPa that day)
         let heard = |gain: f64| {
             let mut d = EngineDef::inline4();
             d.exhaust.model = ExhaustModel::Fv;
@@ -10837,7 +11146,7 @@ mod tests {
         };
         let (m, r) = mean_rms_of_difference(&heard(1.0), &heard(0.0));
         assert!(
-            r > 1e-3 && m.abs() < 0.05 * r,
+            r > 5e-4 && m.abs() < 0.05 * r,
             "duct flow on FV: mean {m} rms {r} Pa"
         );
     }
@@ -10921,15 +11230,17 @@ mod tests {
         // the LFA, whose silencer is drawn at its bank merge: after each collector the
         // catalyst every road car carries (sized by its rule) and the tail pipe of its own
         // length and bore (the road cars without a drawn silencer carry the rule's,
-        // `every_road_car_carries_a_catalyst_and_silencers_of_ten_swept_volumes`)
+        // `every_road_car_carries_a_catalyst_and_silencers_packed_as_measured`)
         let d = EngineDef::lfa_v10();
         let branch = d.displacement_m3() / d.exhaust.collectors.len().max(1) as f64;
         assert_eq!(
             d.exhaust.after_collector,
             [
                 crate::exhaust::close_coupled_catalyst(branch, d.exhaust.tail_diameter_m),
+                // the line less the catalyst's two cones (a Ø 0.1534 m brick on 70 mm pipes rises
+                // 41.7 mm, over 0.0534 m at 38°): 1.88 − 0.1068 m
                 crate::exhaust::Segment::Pipe {
-                    length_m: d.exhaust.tail_length_m,
+                    length_m: 1.7732,
                     diameter_m: d.exhaust.tail_diameter_m,
                 }
             ],

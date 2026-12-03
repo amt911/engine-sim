@@ -3,6 +3,7 @@
 //! SI units everywhere (m, kg, s, Pa, K, rad); conversions live in [`units`].
 
 pub mod air_cleaner;
+pub mod chamber3d;
 pub mod combustion;
 pub mod config;
 pub mod drivetrain;
@@ -10,6 +11,7 @@ pub mod engine;
 pub mod engine_bay;
 pub mod exhaust;
 pub mod exhaust_fv;
+pub mod flow_noise;
 pub mod friction;
 pub mod fuel;
 pub mod fv;
@@ -21,6 +23,7 @@ pub mod layout;
 pub mod lining;
 pub mod listener;
 pub mod mechanical;
+pub mod muffler3d;
 pub mod narrow_tube;
 pub mod pipe_heat;
 pub mod rolling_noise;

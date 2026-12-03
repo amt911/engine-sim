@@ -59,6 +59,8 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                         let name = match seg {
                             Segment::Pipe { .. } => "Pipe",
                             Segment::Muffler { .. } => "Silencer",
+                            Segment::Chamber { .. } => "Chamber (ports off axis)",
+                            Segment::ThreeChamber { .. } => "Production box (3 chambers)",
                             Segment::Catalyst { .. } => "Catalyst",
                             Segment::Resonator { .. } => "Resonator",
                             Segment::Measured { .. } => "Measured silencer",
@@ -97,6 +99,7 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                             length_m,
                             diameter_m,
                             tube_diameter_m,
+                            lining_m,
                             ..
                         } => {
                             mm(ui, length_m, 50.0..=1200.0, "length");
@@ -107,15 +110,41 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                                 0.0..=150.0,
                                 "packed tube Ø (0 = empty)",
                             );
+                            mm(ui, lining_m, 0.0..=150.0, "lining (0 = packed through)");
+                        }
+                        Segment::Chamber {
+                            length_m,
+                            diameter_m,
+                            port_diameter_m,
+                            port_offset_m,
+                            lining_m,
+                            ..
+                        } => {
+                            mm(ui, length_m, 50.0..=1200.0, "length");
+                            mm(ui, diameter_m, 40.0..=400.0, "shell Ø");
+                            mm(ui, port_diameter_m, 15.0..=150.0, "ports Ø");
+                            mm(ui, port_offset_m, 0.0..=150.0, "ports off axis");
+                            mm(ui, lining_m, 0.0..=100.0, "lining (0 = rigid)");
+                        }
+                        Segment::ThreeChamber {
+                            length_m,
+                            diameter_m,
+                            pipe_diameter_m,
+                        } => {
+                            mm(ui, length_m, 150.0..=1200.0, "length");
+                            mm(ui, diameter_m, 80.0..=400.0, "shell Ø");
+                            mm(ui, pipe_diameter_m, 15.0..=150.0, "pipes Ø");
                         }
                         Segment::Catalyst {
                             length_m,
                             diameter_m,
                             cells_per_in2,
+                            cone_length_m,
                             ..
                         } => {
                             mm(ui, length_m, 30.0..=400.0, "length");
                             mm(ui, diameter_m, 40.0..=250.0, "Ø");
+                            mm(ui, cone_length_m, 0.0..=150.0, "cones (0 = a step)");
                             ui.add(
                                 slider(cells_per_in2, 100.0..=1200.0)
                                     .step_by(50.0)
@@ -183,6 +212,25 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                         tube_diameter_m: bore,
                         packing_resistivity: 16_000.0,
                         packing_porosity: 0.95,
+                        lining_m: 0.0,
+                    });
+                }
+                if ui.button("Add chamber").clicked() {
+                    x.after_collector.push(Segment::Chamber {
+                        length_m: 0.45,
+                        diameter_m: 4.0 * bore,
+                        port_diameter_m: bore,
+                        port_offset_m: 0.9 * bore,
+                        lining_m: 0.0417,
+                        packing_resistivity: 16_000.0,
+                    });
+                }
+                if ui.button("Add production box").clicked() {
+                    // Yasuda's commercial silencer: Ø200 × 450 mm on 45 mm tubes
+                    x.after_collector.push(Segment::ThreeChamber {
+                        length_m: 0.45,
+                        diameter_m: 4.4 * bore,
+                        pipe_diameter_m: bore,
                     });
                 }
                 if ui.button("Add catalyst").clicked() {
@@ -191,6 +239,7 @@ fn segments_editor(ui: &mut egui::Ui, x: &mut engine_core::exhaust::ExhaustDef) 
                         diameter_m: 2.2 * bore,
                         cells_per_in2: 400.0,
                         wall_m: 0.000_165,
+                        cone_length_m: engine_core::exhaust::cone_length(bore, 2.2 * bore),
                     });
                 }
                 if ui.button("Add resonator").clicked() {
@@ -1149,6 +1198,56 @@ mod tests {
         let x = &h.state().def.exhaust;
         assert!(!x.after_collector.is_empty());
         assert_eq!(x.after_collector, x.path());
+    }
+
+    #[test]
+    fn a_silencers_lining_is_edited_on_its_segment() {
+        use engine_core::exhaust::Segment;
+        // the inline-4's centre road box (#4: pipe, catalyst, pipe, box) is packed round its
+        // pipe (no air gap); its slider lines the shell instead
+        let mut h = harness(EngineDef::inline4());
+        let lining = |h: &Harness<'static, UiState>| match h.state().def.exhaust.after_collector[3]
+        {
+            Segment::Muffler { lining_m, .. } => lining_m,
+            ref s => panic!("{s:?}"),
+        };
+        assert_eq!(lining(&h), 0.0);
+        nudge(&mut h, "#4 lining (0 = packed through) (mm)");
+        assert!(lining(&h) > 0.0);
+        assert!(h.state().engine_dirty);
+    }
+
+    #[test]
+    fn a_chamber_is_added_and_its_ports_moved_off_the_axis() {
+        use engine_core::exhaust::Segment;
+        let mut h = harness(EngineDef::inline4());
+        let n = h.state().def.exhaust.after_collector.len();
+        press(&mut h, "Add chamber");
+        let offset = |h: &Harness<'static, UiState>| match h.state().def.exhaust.after_collector[n]
+        {
+            Segment::Chamber { port_offset_m, .. } => port_offset_m,
+            ref s => panic!("{s:?}"),
+        };
+        let o0 = offset(&h);
+        nudge(&mut h, &format!("#{} ports off axis (mm)", n + 1));
+        assert!(offset(&h) > o0);
+        assert!(h.state().engine_dirty);
+    }
+
+    #[test]
+    fn a_production_box_is_added_and_its_shell_widened() {
+        use engine_core::exhaust::Segment;
+        let mut h = harness(EngineDef::inline4());
+        let n = h.state().def.exhaust.after_collector.len();
+        press(&mut h, "Add production box");
+        let shell = |h: &Harness<'static, UiState>| match h.state().def.exhaust.after_collector[n] {
+            Segment::ThreeChamber { diameter_m, .. } => diameter_m,
+            ref s => panic!("{s:?}"),
+        };
+        let d0 = shell(&h);
+        nudge(&mut h, &format!("#{} shell Ø (mm)", n + 1));
+        assert!(shell(&h) > d0);
+        assert!(h.state().engine_dirty);
     }
 
     #[test]

@@ -115,15 +115,16 @@ engine:
       diameter_m: 0.1534
       cells_per_in2: 400.0
       wall_m: 0.000165
+      cone_length_m: 0.0534
     - kind: pipe
-      length_m: 1.88
+      length_m: 1.7732
       diameter_m: 0.07
     merge:
       segments:
       - kind: pipe
         length_m: 0.15625
         diameter_m: 0.085
-      outlet_diameter_m: 0.10392304845413262
+      outlet_diameter_m: 0.13856406460551018
       bypass:
         closed:
         - kind: muffler
@@ -132,6 +133,7 @@ engine:
           tube_diameter_m: 0.0
           packing_resistivity: 0.0
           packing_porosity: 1.0
+          lining_m: 0.0
         - kind: pipe
           length_m: 0.3
           diameter_m: 0.04125
@@ -141,6 +143,7 @@ engine:
           tube_diameter_m: 0.0
           packing_resistivity: 0.0
           packing_porosity: 1.0
+          lining_m: 0.0
         - kind: pipe
           length_m: 0.55
           diameter_m: 0.04125
@@ -150,6 +153,7 @@ engine:
           tube_diameter_m: 0.0
           packing_resistivity: 0.0
           packing_porosity: 1.0
+          lining_m: 0.0
         - kind: pipe
           length_m: 0.3
           diameter_m: 0.04125
@@ -181,27 +185,30 @@ engine:
         outlets:
         - - kind: pipe
             length_m: 0.13
-            diameter_m: 0.06
+            diameter_m: 0.08
         - - kind: pipe
             length_m: 0.13
-            diameter_m: 0.06
+            diameter_m: 0.08
         - - kind: muffler
             length_m: 0.12
-            diameter_m: 0.1
-            tube_diameter_m: 0.06
+            diameter_m: 0.12
+            tube_diameter_m: 0.08
             packing_resistivity: 16000.0
             packing_porosity: 0.95
+            lining_m: 0.0
           - kind: pipe
             length_m: 0.225
-            diameter_m: 0.06
+            diameter_m: 0.08
         baffle_open_area: 0.03
         open_rpm: 3000.0
+        open_throttle: 0.0
         travel_s: 0.3
         valve_clearance_m: 0.0005
         shell_thickness_m: 0.001
         shell_density_kg_m3: 4510.0
         shell_area_m2: 0.1382300767579509
         shell_resonance_hz: 7420.0
+    branch_bypass: null
     steepening: true
     gas_temperature: true
   intake:
