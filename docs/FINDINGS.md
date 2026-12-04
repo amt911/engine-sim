@@ -2119,3 +2119,19 @@ walls' temperature, turned the tails to 307 K. The engine now hands the ports' t
 after their cycle means have run three cycles, and no wall moves before. **Why it isn't obvious:**
 the doc comment says the opposite, the tail temperatures at full load looked plausible (877 K), and
 only a wall readout (not a gas one) shows it.
+
+**The flat-plane V8's lift-off burst is in the exhaust's own waves after the fuel cut (2026-12-04).**
+Measured on the drive scene with one change at a time (physgate burst; build `3f815e4` +3.8 dB(A)).
+These do not move it: the intake mouth off (+3.7), the block and mechanical sources off (+4.0), every
+synthesized source off one at a time on the LFA's lifts (±1 dB), the cam phasers held at their
+full-load angles (+3.4…+4.5), and the bypass valves shut throughout (+2.2, but the pull is quieter too).
+These do move it: path steepening off (+1.8; the 4–12 kHz part of the burst is the steepened
+fronts), and the exhaust valve's reverse discharge coefficient at 0.5 of the forward one instead of
+the estimated 0.75 (+2.2). In the burst cycle the cylinder (0.33 bar at EVO) draws the port's gas
+back, and the cylinder's own suction returns from the collector as a compression. The port then
+stands at 1.9 bar through the exhaust stroke (1.0–1.4 at full load) and the cylinder pumps out
+against it to 3.1 bar: the primaries' tuning turns over. On the real car (`_csD0EgiWoQ`,
+`X0yiRilcKME`), lifts after a steady 1 s hold give −1.2…+1.5 dB by the same window. So the gate's
+premise holds. The tip-out ramp in neutral that passed it on `f386c23` (+0.8) is wrong for neutral:
+it carries a blip 0.29 s on, to 7600 rpm, and the flat V8's idle is still 74 % high 2.3 s later
+(`after_a_blip_the_idle_settles_instead_of_hunting`).
