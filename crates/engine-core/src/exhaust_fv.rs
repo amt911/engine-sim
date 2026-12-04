@@ -664,15 +664,18 @@ impl ExhaustFv {
         self.heat_tails.clear();
         for (i, &size) in self.primary_sizes.iter().enumerate() {
             let t = heat.port(i);
-            self.heat_outs
-                .push(heat.pass_bare(size, t, flow(per_cylinder, i)));
+            let (out, wall) = heat.pass_bare(size, t, flow(per_cylinder, i));
+            self.heat_outs.push(out);
+            // the primary's cells trade heat with its wall (`fv::Pipe1d::wall_temperature_k`)
+            self.primaries[i].wall_temperature_k = wall;
         }
         for (bi, b) in self.branches.iter_mut().enumerate() {
             let m = flow(per_branch, bi);
             let outs = &self.heat_outs;
             let t =
                 crate::exhaust::mixed(b.members.iter().map(|&i| (outs[i], flow(per_cylinder, i))));
-            let t = heat.pass_bare(b.collector_size, t, m);
+            let (t, wall) = heat.pass_bare(b.collector_size, t, m);
+            b.out.wall_temperature_k = wall;
             let t_near = t;
             let t = heat.duct(&mut b.duct, t, m);
             let t = match &mut b.valved {
@@ -1347,6 +1350,53 @@ mod tests {
         run(330.0, (0.2 / (64.0 * DT)).round() as usize);
         let tail = *net.gas_sound_speeds().last().expect("a tail pipe");
         assert!((600.0..670.0).contains(&tail), "tail gas at {tail:.0} m/s");
+    }
+
+    #[test]
+    fn a_hot_primary_warms_the_air_of_a_fuel_cut() {
+        // 0.05 kg/s of 1100 K gas through a 0.7 m Ø40 primary until its wall is hot, then the
+        // same flow of 330 K air (a fuel cut) for 0.05 s: the wall (its seconds-long time
+        // constant barely moved) heats the air as Winterbone & Pearson's eq. 2.50 has it (see
+        // `fv::a_hot_wall_heats_the_gas_by_reynolds_analogy`): in steady flow T_w − T falls by
+        // exp(−f_D·x/(2D)), f_D = 0.025 — by e^(−0.3125·Δx) along the pipe (hand). An adiabatic
+        // wall would hand the collector the air as it left the cylinder.
+        let d = ExhaustDef {
+            gas_temperature: true,
+            fv_paths_gas_temperature: true,
+            ..def()
+        };
+        let mut net = ExhaustFv::new(&d, 1, DT);
+        let mut run = |t_k: f64, walks: usize| {
+            net.set_port_temperature(&[t_k]);
+            for _ in 0..walks {
+                for _ in 0..64 {
+                    net.add_valve_flow(0, 0.05 * DT, crate::gas::CP * t_k);
+                    net.step();
+                }
+                net.set_mean_flow(&[0.05], &[0.05]);
+            }
+        };
+        run(1100.0, 4);
+        run(330.0, (0.05 / (64.0 * DT)).round() as usize);
+        let pipe = &net.primaries[0];
+        let t_w = pipe.wall_temperature_k;
+        assert!(t_w > 600.0, "the primary's wall at {t_w:.0} K");
+        // and the collector's cells see their own wall
+        let t_c = net.branches[0].out.wall_temperature_k;
+        assert!(t_c > 600.0, "the collector's wall at {t_c:.0} K");
+        let n = pipe.cells.len();
+        let t = |j: usize| {
+            let c = pipe.prim(j);
+            c.p / (c.rho * crate::gas::R_AIR)
+        };
+        let (a, b) = (2, n - 3);
+        let dx = (b - a) as f64 * pipe.dx;
+        let want = (t_w - t(a)) * (1.0 - (-PIPE_FRICTION / (2.0 * 0.04) * dx).exp());
+        let got = t(b) - t(a);
+        assert!(
+            (got / want - 1.0).abs() < 0.15,
+            "air warmed {got:.1} K over {dx:.2} m, Reynolds' analogy {want:.1} (wall {t_w:.0} K)"
+        );
     }
 
     #[test]

@@ -1874,9 +1874,16 @@ impl Heat {
     }
 
     /// Gas through a pipe that carries no linear waves (the finite-volume exhaust's primaries
-    /// and collectors, whose own gas dynamics hold their temperature): its outlet, K.
-    pub(crate) fn pass_bare(&mut self, size: (f64, f64), t_in: f64, mass_flow: f64) -> f64 {
-        self.wall(size.0, size.1, t_in, mass_flow).1
+    /// and collectors, whose own cells trade heat with this wall): (its outlet, the wall), K;
+    /// the wall 0 (adiabatic) before the ports' temperatures are handed.
+    pub(crate) fn pass_bare(&mut self, size: (f64, f64), t_in: f64, mass_flow: f64) -> (f64, f64) {
+        let out = self.wall(size.0, size.1, t_in, mass_flow).1;
+        let wall = if self.port_k.is_empty() {
+            0.0
+        } else {
+            self.walls[self.next - 1].wall_k
+        };
+        (out, wall)
     }
 
     /// Gas at `t_in` K and `mass_flow` kg/s through `pipe`: its wall moves over the walk's

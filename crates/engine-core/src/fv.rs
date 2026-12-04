@@ -159,6 +159,8 @@ pub struct Pipe1d {
     /// D the hydraulic diameter √(4A/π); the dissipated work stays in the gas as heat (Winterbone &
     /// Pearson; the standard 1D engine-code wall term). Without it pipe resonances never decay.
     pub friction: f64,
+    /// Temperature of the pipe's wall, K (0 = an adiabatic wall).
+    pub wall_temperature_k: f64,
     /// Amplitude loss of the waves per metre (Np/m) at the wall, from its viscous and thermal
     /// boundary layers: a momentum sink −2αc·ρ(u − ū) on the motion about the cell's slow mean
     /// ū (Darcy's term above takes the mean flow). 0 = none.
@@ -221,6 +223,7 @@ impl Pipe1d {
             area: vec![1.0; n],
             face_area: vec![1.0; n + 1],
             friction: 0.0,
+            wall_temperature_k: 0.0,
             acoustic_loss: 0.0,
             u_mean: Vec::new(),
             wall_hp: Vec::new(),
@@ -662,10 +665,24 @@ impl Pipe1d {
                     * cell.rho
                     * (self.acoustic_loss * (cell.u - self.u_mean[j]) + self.wall_u[j]);
             }
+            // the wall's convective heat (Winterbone & Pearson 2000, §2.2.8, eq. 2.50, after
+            // Benson): Reynolds' analogy h = (f_F/2)·ρ|u|·c_p, so per volume
+            // ρ·(f_D/2)·|u|·c_p·(T_w − T)/D, with Darcy's f_D = 4·f_F; still gas trades none
+            let heat = if self.friction > 0.0 && self.wall_temperature_k > 0.0 {
+                let t = cell.p / (cell.rho * crate::gas::R_AIR);
+                -self.friction
+                    * self.wall_coef[j]
+                    * cell.rho
+                    * cell.u.abs()
+                    * crate::gas::CP
+                    * (self.wall_temperature_k - t)
+            } else {
+                0.0
+            };
             *r = Cons {
                 rho: -(fb * b.rho - fa * a.rho) * inv,
                 mom: -(fb * b.mom - fa * a.mom - ps) * inv + wall,
-                e: -(fb * b.e - fa * a.e) * inv,
+                e: -(fb * b.e - fa * a.e) * inv + heat,
             };
         }
     }
@@ -1071,6 +1088,44 @@ mod tests {
         // and into a narrower pipe (A₂ = A₁/4): 2·4/(4+1) = 1.6
         let up = transmitted_peak(4e-3, 1e-3) / transmitted_peak(4e-3, 4e-3);
         assert!((up - 1.6).abs() < 0.08, "transmitted {up:.3}");
+    }
+
+    #[test]
+    fn a_hot_wall_heats_the_gas_by_reynolds_analogy() {
+        // Winterbone & Pearson (*Theory of Engine Manifold Design*, 2000, §2.2.8, eq. 2.48–2.50,
+        // Benson's treatment): q = 4h/(ρD)·(T_w − T) per unit mass with h = (f/2)·ρ·u·c_p, f
+        // Fanning's = Darcy's/4. In steady flow u·c_p·dT/dx = q, so dT/dx = f_D/(2D)·(T_w − T)
+        // whatever the speed: air at 30 m/s through 40 mm pipe, Darcy f = 0.02, wall 600 K,
+        // T_w − T falls by exp(−0.25 per metre) — between x = 0.1 and 1.9 m, ×0.6376 (hand)
+        let air = Prim {
+            rho: 1.2,
+            u: 30.0,
+            p: 101_325.0,
+        };
+        let a = std::f64::consts::PI * 0.25 * 0.04 * 0.04;
+        let mut p = Pipe1d::segmented(&[(2.0, a)], 0.02, air);
+        p.friction = 0.02;
+        p.wall_temperature_k = 600.0;
+        let m = 1.2 * 30.0;
+        p.right = Boundary::Open {
+            p: 101_325.0,
+            rho: 1.2,
+        };
+        for _ in 0..40_000 {
+            let c = p.prim(0);
+            p.left = Boundary::Flux(Cons {
+                rho: m,
+                mom: m * m / c.rho + c.p,
+                e: m * (1004.5 * 293.0 + 450.0),
+            });
+            p.step(1e-5);
+        }
+        let t = |x: f64| {
+            let c = p.prim((x / p.dx) as usize);
+            c.p / (c.rho * crate::gas::R_AIR)
+        };
+        let ratio = (600.0 - t(1.9)) / (600.0 - t(0.1));
+        assert!((ratio - 0.6376).abs() < 0.02, "ratio {ratio:.4}");
     }
 
     #[test]
