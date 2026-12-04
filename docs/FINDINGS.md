@@ -2108,3 +2108,14 @@ muffler. Comparing two mufflers that way showed the LFA's taking 4.9 dB at H1 in
 held renders (every synthesized source and the intake off) shows 26 dB, and 26–31 at H2–H5, against the
 patent's ≈ 5–11 (FACTS). **Why it isn't obvious:** on an unmerged exhaust the same call is the tails'
 flow, and the probe's name says "exit". Measure a muffler's in-situ loss at the ear of a render.
+
+**The exhaust walls settled on the ports' 300 K placeholder, and kept it (2026-12-04).** `PipeHeat`
+settles its wall at "the first operating point's steady state" on its first step, so a render does
+not start with cold pipes. The engine handed `cyl_port_k` from its first step, before any cycle's
+outflow mean existed, as `AMBIENT_K`: every wall settled at ≈ 300 K and, with time constants of tens
+of seconds, stayed there for the whole render (a V8's primaries at 310 K at full load). Thin-walled
+pipes hid it (low NTU: the gas barely felt the wall); a catalyst's monolith, whose gas leaves at the
+walls' temperature, turned the tails to 307 K. The engine now hands the ports' temperatures only
+after their cycle means have run three cycles, and no wall moves before. **Why it isn't obvious:**
+the doc comment says the opposite, the tail temperatures at full load looked plausible (877 K), and
+only a wall readout (not a gas one) shows it.

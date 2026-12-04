@@ -1041,3 +1041,21 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   the bin-3 echo and the hnr rise. The LFA's ±3 cm deviations take the median to 16.0, bins 5–6
   still over the ratchet. Most other presets' echo fell on the branch (EJ25 +3.4 → −5.0, SDI
   +1.4 → −0.6 over the real maximum).
+- **The flat-plane V8's lift-off burst (2026-12-04)**: on physgate's drive scene (limiter in
+  neutral, lift at 7.5 s) the 0.1 s after the lift ran +5.5 dB(A) over the pull (bound +1), its
+  4–12 kHz +11.5 dB; the 458's exterior recording (sskfMHHMB0M) falls ≈ 8 dB at once and its
+  highs fall more: no burst. Mechanism, from a held-rpm probe of cylinder 0: with the fuel cut
+  the cylinder reaches its exhaust opening at 0.4 bar against a 0.7 bar port, the exhaust flows
+  back in (−136 m/s), the piston pumps it out again to 3 bar near TDC, and at the overlap it
+  floods a 0.3 bar plenum; the port sees pulses as large as at full load, of cold dense gas.
+  Not the bypass flap (fixed open +6.5, shut +4.9), not the valve boundary's reversion clamp
+  (never acts), not the synthesized sources. The gas-temperature walk added ≈ 9 dB of the highs:
+  all exhaust walls settled at 300 K (FINDINGS) and the catalyst passed the cut's 330 K air
+  unwarmed, so the designed path's gas fell from 648 to 420 m/s in five cycles and its
+  steepening lines (time in flight ∝ 1/c) sharpened every front. With the walls settled warm and
+  the monolith holding its heat (229ff64) the tail stays at 930 K through the cut; burst +4.1,
+  4–12 kHz +6.7 (all heat off: +2.8). Tried and not kept: cam phasers at 150 °/s (+5.0) and
+  300 °/s (+3.3; no source for that rate), intake retarded above 5000 rpm (Bosch 2015's rule;
+  +3.9, but 369 → 262 N·m at 8000), load-change damping in neutral (+0.8, breaks
+  `after_a_blip_the_idle_settles_instead_of_hunting`). Probes: `target/scratch-refs/rot/burst/`
+  (local; `probes/` holds the examples and the instrumented sources).
