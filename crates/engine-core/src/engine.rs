@@ -1835,6 +1835,9 @@ const BLOWBY_AREA_FRACTION: f64 = 1e-4;
 const NO_LOAD_MAP_RATIO: f64 = 0.3;
 /// Density of the air the intake draws, kg/m³ (1 atm, 300 K).
 const AIR_DENSITY: f64 = crate::units::ATM_PA / (crate::gas::R_AIR * 300.0);
+/// Cycles the ports' outflow means run before the exhaust takes their temperatures: a mean over
+/// one cycle, started from nothing, is within e⁻³ = 5 % of the outflow's after three.
+const PORT_MEANS_SETTLE_CYCLES: f64 = 3.0;
 /// Throttle plate actuator speed, full travel per second (0.1 s closed to wide open).
 const PLATE_TRAVEL_PER_S: f64 = 10.0;
 /// Throttle dashpot: when released, the plate is caught at a few percent of its *travel* and
@@ -2687,6 +2690,9 @@ pub struct Engine {
     cyl_mean_outflow: Vec<f64>,
     cyl_mean_enthalpy_flow: Vec<f64>,
     cyl_port_k: Vec<f64>,
+    /// Cycles those means have run since they started from nothing: the exhaust is handed the
+    /// ports' temperatures once they stand ([`PORT_MEANS_SETTLE_CYCLES`]).
+    port_k_cycles: f64,
     /// Steps since the pipes' friction last followed the mean flows.
     friction_age: usize,
     flows: Vec<f64>,
@@ -2951,6 +2957,7 @@ impl Engine {
             cyl_mean_flow: Vec::new(),
             cyl_mean_outflow: Vec::new(),
             cyl_mean_enthalpy_flow: Vec::new(),
+            port_k_cycles: 0.0,
             cyl_port_k: Vec::new(),
             friction_age: 0,
             flows: Vec::new(),
@@ -3228,6 +3235,17 @@ impl Engine {
         at.fmep(self.plenum_pressure_pa()) * self.def.displacement_m3() * self.def.chamber_ratio()
             / (4.0 * PI)
             * (self.omega / 5.0).tanh()
+    }
+
+    /// The ports' outflow temperatures to hand the exhaust: none until their cycle means, run
+    /// `cycles` from nothing, stand ([`PORT_MEANS_SETTLE_CYCLES`]) — the air they start from is
+    /// a placeholder, and the walls settle on the first temperatures they are handed.
+    fn standing(port_k: &[f64], cycles: f64) -> &[f64] {
+        if cycles >= PORT_MEANS_SETTLE_CYCLES {
+            port_k
+        } else {
+            &[]
+        }
     }
 
     /// Advance by `dt` seconds; returns the raw acoustic source sample (Pa).
@@ -3965,7 +3983,7 @@ impl Engine {
                 self.friction_age += 1;
                 if self.friction_age >= 64 {
                     self.friction_age = 0;
-                    fv.set_port_temperature(&self.cyl_port_k);
+                    fv.set_port_temperature(Self::standing(&self.cyl_port_k, self.port_k_cycles));
                     fv.set_mean_flow(&self.cyl_mean_flow, &self.tail_mean_flow);
                 }
                 fv.set_outflow_mach(&self.tail_mach);
@@ -4001,7 +4019,7 @@ impl Engine {
                     throttle: c.throttle,
                 });
                 if due {
-                    net.set_port_temperature(&self.cyl_port_k);
+                    net.set_port_temperature(Self::standing(&self.cyl_port_k, self.port_k_cycles));
                 }
                 net.prepare(&self.tail_mach, mean);
                 net.step(&self.flows);
@@ -4222,7 +4240,9 @@ impl Engine {
                     self.cyl_mean_outflow = vec![0.0; self.cyl.len()];
                     self.cyl_mean_enthalpy_flow = vec![0.0; self.cyl.len()];
                     self.cyl_port_k = vec![crate::pipe_heat::AMBIENT_K; self.cyl.len()];
+                    self.port_k_cycles = 0.0;
                 }
+                self.port_k_cycles += k;
                 for (i, cs) in self.cyl.iter().enumerate() {
                     let m = &mut self.cyl_mean_outflow[i];
                     *m += (cs.port_outflow - *m) * k;
@@ -10365,6 +10385,32 @@ mod tests {
             near > 567.0 && near < crate::pipe_heat::sound_speed(e.cyl_port_k[0]),
             "near end {near} m/s, port {} K",
             e.cyl_port_k[0]
+        );
+    }
+
+    #[test]
+    fn the_exhausts_walls_start_at_the_first_fired_cycles_not_the_air() {
+        // a render starts with a warm engine: the walls settle where the gas of its first fired
+        // cycles holds them, not where the ports' placeholder (the air, before any cycle's
+        // mean stands) would. At full load the ports let out ≥ 800 K gas (above); the
+        // catalyst's monolith, settled there, hands it on within its loss to the air through
+        // its mat (≈ 42 W/(m²K) over ≈ 0.07 m² of can, ~2 kW against ṁc_p ≈ 120 W/K: ~20 K),
+        // and the pipes after it, their walls settled between the gas and the air, cool it by
+        // a few tens of K more: the tails let out ≥ 800 K. Settled at the air, the monolith
+        // would hand the tails the air's 300 K.
+        let mut def = EngineDef::flatplane_v8();
+        def.exhaust.gas_temperature = true;
+        let mut e = Engine::new(def, 7000.0, 1);
+        let c = Controls {
+            throttle: 1.0,
+            hold_rpm: Some(7000.0),
+            ..Controls::default()
+        };
+        run(&mut e, 0.3, &c);
+        let tails = e.fv.as_ref().unwrap().tail_temperatures().to_vec();
+        assert!(
+            !tails.is_empty() && tails.iter().all(|&t| t >= 800.0),
+            "tails at {tails:?} K"
         );
     }
 

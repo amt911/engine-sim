@@ -1299,6 +1299,57 @@ mod tests {
     }
 
     #[test]
+    fn a_catalysts_monolith_keeps_the_gas_behind_it_hot_through_a_fuel_cut() {
+        // 0.05 kg/s of 1100 K gas, then the same flow of 330 K air (a fuel cut: the charge
+        // expands back to its intake temperature) for 0.2 s, through a 400 cpsi / 0.165 mm brick
+        // Ø0.12 × 0.13 m and the 1.5 m Ø50 tail. By hand (Incropera Table 8.1: square channels,
+        // Nu = 2.98; channel 1.105 mm on a 1.27 mm pitch, 2740 m² of wall per m³: 4.03 m²):
+        //   h = 2.98·k/1.105 mm, k = μc_p/Pr: ≈ 160 W/(m²K) in the hot gas, ≈ 75 in the cold air;
+        //   NTU = hA/(ṁc_p) ≈ 13 and ≈ 6: the gas leaves at the monolith's temperature (as Lock
+        //   et al., Emission Control Sci. Technol. 7, 2021, eq. 27, take it).
+        //   The brick holds 0.243 × 1.47 L of cordierite at 1640 kg/m³ = 0.586 kg, at a net
+        //   2318 J/(kg·K) ≈ 1360 J/K; the air takes ṁc_p·(1095 − 330) ≈ 38 kW from it: ≈ 6 K
+        //   in 0.2 s. The tail is fed ≈ 1090 K gas as at full load (≈ 1030 K before, from
+        //   the collector): its gas ≈ 985–1020 K, √(1.4·287·T) ≈ 630–640 m/s (±50 K on the
+        //   wall: 600–670 m/s). A brick that did not hold its heat would hand the tail the air
+        //   at 330 K: ≈ 420 K in the tail, ≈ 410 m/s.
+        let d = ExhaustDef {
+            gas_temperature: true,
+            fv_paths_gas_temperature: true,
+            after_collector: vec![
+                crate::exhaust::Segment::Catalyst {
+                    length_m: 0.13,
+                    diameter_m: 0.12,
+                    cells_per_in2: 400.0,
+                    wall_m: 0.000_165,
+                    cone_length_m: 0.0,
+                },
+                crate::exhaust::Segment::Pipe {
+                    length_m: 1.5,
+                    diameter_m: 0.05,
+                },
+            ],
+            ..def()
+        };
+        let mut net = ExhaustFv::new(&d, 1, DT);
+        let mut run = |t_k: f64, walks: usize| {
+            net.set_port_temperature(&[t_k]);
+            for _ in 0..walks {
+                for _ in 0..64 {
+                    net.add_valve_flow(0, 0.05 * DT, crate::gas::CP * t_k);
+                    net.step();
+                }
+                net.set_mean_flow(&[0.05], &[0.05]);
+            }
+        };
+        run(1100.0, 4);
+        // 0.2 s of 64-step walks
+        run(330.0, (0.2 / (64.0 * DT)).round() as usize);
+        let tail = *net.gas_sound_speeds().last().expect("a tail pipe");
+        assert!((600.0..670.0).contains(&tail), "tail gas at {tail:.0} m/s");
+    }
+
+    #[test]
     fn with_the_gas_temperature_each_tail_reports_the_gas_it_lets_out() {
         // the walk of the test above, to the tail's far end: the tail (NTU ≈ 0.45, wall ≈ 790 K)
         // takes the collector's ≈ 1030 K gas to 790 + 240·e^-0.45 ≈ 943 K (±50 K on the walls:

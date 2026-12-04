@@ -337,6 +337,9 @@ pub struct Pipe {
     chain: Option<Box<[Vec<Stage>; 2]>>,
     /// A silencer's transmission on each direction's waves as they enter (forward, backward).
     filter: Option<Box<[crate::silencer2d::Cascade; 2]>>,
+    /// The slice of a catalyst's monolith this pipe stands for, whose walls trade heat with its
+    /// gas ([`Pipe::with_monolith`]); none for a plain pipe.
+    monolith: Option<crate::pipe_heat::Monolith>,
 }
 
 /// A segment of a [`Pipe::steepening`] pipe: its share of the walls' loss, then its line.
@@ -481,7 +484,18 @@ impl Pipe {
             walls: None,
             chain: None,
             filter: None,
+            monolith: None,
         }
+    }
+    /// The pipe carries the waves of a slice of a catalyst's `monolith`: its gas trades heat
+    /// with the channel walls, not with a pipe's ([`crate::pipe_heat::PipeHeat::monolith`]).
+    pub fn with_monolith(mut self, monolith: crate::pipe_heat::Monolith) -> Self {
+        self.monolith = Some(monolith);
+        self
+    }
+    /// The monolith slice it stands for ([`Pipe::with_monolith`]).
+    pub fn monolith(&self) -> Option<crate::pipe_heat::Monolith> {
+        self.monolith
     }
     /// The waves crossing this pipe, either way, pass `transmission` (a silencer's, as
     /// [`crate::silencer2d::Silencer::transmission_eq`]).

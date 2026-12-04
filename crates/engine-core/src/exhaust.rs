@@ -897,8 +897,15 @@ pub(crate) fn catalyst_brick(
         dt,
     );
     let shunt = ShuntNet::new(&scaled(&thermal, length_m / (n - 1) as f64), rho_c, dt);
+    // each half pipe a slice of the monolith: its gas trades heat with the channel walls
+    let slice = crate::pipe_heat::Monolith {
+        face_diameter_m: diameter_m,
+        length_m: 0.5 * section,
+        pitch_m: pitch,
+        wall_m,
+    };
     let pipes = (0..2 * n)
-        .map(|_| Pipe::new(0.5 * section, d_open, gas.c, dt, 0.0))
+        .map(|_| Pipe::new(0.5 * section, d_open, gas.c, dt, 0.0).with_monolith(slice))
         .collect();
     let nodes = (0..2 * n - 1)
         .map(|k| {
@@ -1839,9 +1846,27 @@ impl Heat {
     /// The walk's next wall, a pipe `length` m long of `diameter` m, with gas entering at
     /// `t_in` K and `mass_flow` kg/s: (the gas's mean over the length, its outlet), K.
     fn wall(&mut self, length: f64, diameter: f64, t_in: f64, mass_flow: f64) -> (f64, f64) {
+        self.wall_of(
+            || crate::pipe_heat::PipeHeat::new(length, diameter),
+            t_in,
+            mass_flow,
+        )
+    }
+
+    /// The walk's next wall, made by `make` on the first walk.
+    fn wall_of(
+        &mut self,
+        make: impl FnOnce() -> crate::pipe_heat::PipeHeat,
+        t_in: f64,
+        mass_flow: f64,
+    ) -> (f64, f64) {
+        // no wall moves, nor settles, before the ports' temperatures are handed: it would
+        // settle on the placeholder's, and keep it for minutes
+        if self.port_k.is_empty() {
+            return (t_in, t_in);
+        }
         if self.next == self.walls.len() {
-            self.walls
-                .push(crate::pipe_heat::PipeHeat::new(length, diameter));
+            self.walls.push(make());
         }
         let wall = &mut self.walls[self.next];
         self.next += 1;
@@ -1858,7 +1883,11 @@ impl Heat {
     /// time, the pipe's waves take the gas's mean speed of sound. Returns the outlet temperature.
     fn pass(&mut self, pipe: &mut Pipe, t_in: f64, mass_flow: f64) -> f64 {
         let (length, diameter) = pipe.size();
-        let (mean, out) = self.wall(length, diameter, t_in, mass_flow);
+        let (mean, out) = match pipe.monolith() {
+            // a catalyst's slice: the gas trades heat with its channels' walls
+            Some(m) => self.wall_of(|| crate::pipe_heat::PipeHeat::monolith(m), t_in, mass_flow),
+            None => self.wall(length, diameter, t_in, mass_flow),
+        };
         // a path no gas runs through (a shut bypass) holds the gas of the chamber it opens
         // from, which the shell around it keeps warm (an estimate: the lumped wall alone would
         // cool it to the air)
