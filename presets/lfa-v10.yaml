@@ -210,7 +210,7 @@ engine:
         shell_resonance_hz: 7420.0
     branch_bypass: null
     steepening: true
-    gas_temperature: false
+    gas_temperature: true
   intake:
     model: fv
     runner_length_m: 0.325
@@ -265,6 +265,7 @@ engine:
     wall_reflection: 0.8
   exhaust_reverse_cd_ratio: 0.75
   overrun_fuel_cut_rpm: 1500.0
+  tip_out_s: 0.0
   vehicle:
     name: Lexus LFA
     mass_kg: 1480.0

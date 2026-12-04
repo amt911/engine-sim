@@ -288,6 +288,8 @@ impl Simulation {
                 let load = self.vehicle.step(dt, omega, self.drive.brake);
                 c.load_torque_nm = self.controls.load_torque_nm + load.torque_nm;
                 c.extra_inertia_kgm2 = self.controls.extra_inertia_kgm2 + load.inertia_kgm2;
+                // the ECU damps a lift's load change only with the car on the crank
+                c.driveline_coupled = self.controls.driveline_coupled || self.vehicle.locked();
                 self.steps.push(self.engine.step(dt, &c));
             }
             let c0 = self.engine.cylinder(0);

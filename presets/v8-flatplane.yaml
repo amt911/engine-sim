@@ -61,7 +61,7 @@ engine:
   idle_throttle: 0.0
   idle_rpm: 1000.0
   exhaust:
-    primary_length_m: 0.45
+    primary_length_m: 0.3473
     primary_diameter_m: 0.042
     collectors:
     - - 1
@@ -72,18 +72,18 @@ engine:
       - 6
       - 7
       - 8
-    collector_length_m: 0.3
+    collector_length_m: 0.3053
     collector_diameter_m: 0.065
     collector_extra_length_m: []
     primary_length_deviation_m:
-    - 0.016
-    - -0.024
-    - 0.006
-    - 0.03
-    - -0.012
-    - -0.018
-    - 0.022
-    - -0.004
+    - 0.0316
+    - -0.0475
+    - 0.0119
+    - 0.0593
+    - -0.0237
+    - -0.0356
+    - 0.0435
+    - -0.0079
     tail_length_m: 1.3
     tail_diameter_m: 0.065
     tail_outlets: 1
@@ -97,7 +97,7 @@ engine:
     tail_spacing_m: 0.25
     after_collector:
     - kind: pipe
-      length_m: 0.3466
+      length_m: 0.3703
       diameter_m: 0.065
     - kind: catalyst
       length_m: 0.13
@@ -106,7 +106,7 @@ engine:
       wall_m: 0.000165
       cone_length_m: 0.0534
     - kind: pipe
-      length_m: 0.4466
+      length_m: 0.3133
       diameter_m: 0.065
     merge: null
     branch_bypass:
@@ -120,11 +120,11 @@ engine:
         packing_resistivity: 16000.0
       open:
       - kind: pipe
-        length_m: 0.45
+        length_m: 0.5014
         diameter_m: 0.065
       tips:
       - kind: pipe
-        length_m: 0.3
+        length_m: 0.21
         diameter_m: 0.065
       outlets: []
       baffle_open_area: 1.0
@@ -138,6 +138,7 @@ engine:
       shell_resonance_hz: 0.0
     steepening: true
     gas_temperature: true
+    fv_paths_gas_temperature: true
   intake:
     model: zero_d
     runner_length_m: 0.3

@@ -87,6 +87,9 @@ pub struct ExhaustFv {
     /// each branch's (temperature K, mass flow kg/s) where it leaves its path.
     heat_outs: Vec<f64>,
     heat_tails: Vec<(f64, f64)>,
+    /// The temperature of the gas each tail outlet lets out, K, from the last walk (empty
+    /// without [`ExhaustDef::gas_temperature`]).
+    tail_temps: Vec<f64>,
 }
 
 /// The node at a collector's far end between the FV collector (its last cell `inner`, area
@@ -442,12 +445,14 @@ impl ExhaustFv {
             duct_flow: crate::exhaust::DuctFlow::new(def, cylinders),
             shared,
             merge_scratch: Default::default(),
-            heat: def.gas_temperature.then(crate::exhaust::Heat::default),
+            heat: (def.gas_temperature && def.fv_paths_gas_temperature)
+                .then(crate::exhaust::Heat::default),
             primary_sizes: (0..cylinders)
                 .map(|i| (def.primary_length(i), def.primary_diameter_m))
                 .collect(),
             heat_outs: Vec::new(),
             heat_tails: Vec::new(),
+            tail_temps: Vec::new(),
         }
         .with_room_for_cold_gas()
     }
@@ -665,17 +670,15 @@ impl ExhaustFv {
         for (bi, b) in self.branches.iter_mut().enumerate() {
             let m = flow(per_branch, bi);
             let outs = &self.heat_outs;
-            let t = crate::exhaust::mixed(
-                b.members
-                    .iter()
-                    .map(|&i| (outs[i], flow(per_cylinder, i))),
-            );
+            let t =
+                crate::exhaust::mixed(b.members.iter().map(|&i| (outs[i], flow(per_cylinder, i))));
             let t = heat.pass_bare(b.collector_size, t, m);
             let t_near = t;
             let t = heat.duct(&mut b.duct, t, m);
-            if let Some(v) = &mut b.valved {
-                v.heat(heat, t, m);
-            }
+            let t = match &mut b.valved {
+                Some(v) => v.heat(heat, t, m),
+                None => t,
+            };
             b.near_c = b
                 .duct
                 .pipes_mut()
@@ -685,9 +688,21 @@ impl ExhaustFv {
                 });
             self.heat_tails.push((t, m));
         }
-        if let Some(sh) = &mut self.shared {
-            let m: f64 = per_branch.iter().sum();
-            sh.heat(heat, crate::exhaust::mixed(self.heat_tails.iter().copied()), m);
+        self.tail_temps.clear();
+        match &mut self.shared {
+            // every tail carries a share of the shared duct's open end
+            Some(sh) => {
+                let m: f64 = per_branch.iter().sum();
+                let t = sh.heat(
+                    heat,
+                    crate::exhaust::mixed(self.heat_tails.iter().copied()),
+                    m,
+                );
+                self.tail_temps.resize(self.branches.len(), t);
+            }
+            None => self
+                .tail_temps
+                .extend(self.heat_tails.iter().map(|&(t, _)| t)),
         }
     }
 
@@ -821,6 +836,12 @@ impl ExhaustFv {
         for _ in 0..n {
             self.substep(h);
         }
+    }
+
+    /// The temperature of the gas each tail outlet lets out, K, as the last walk of the walls
+    /// left it ([`ExhaustDef::gas_temperature`]); empty without it.
+    pub fn tail_temperatures(&self) -> &[f64] {
+        &self.tail_temps
     }
 
     /// Radiated source at each tail outlet this physics step; they sum to `step`'s.
@@ -1248,10 +1269,12 @@ mod tests {
         //   out at 850 + 250·e^-0.25 ≈ 1045 K; the collector (NTU ≈ 0.07) ≈ 1030 K;
         //   tail: h ≈ 95, NTU ≈ 0.45, wall ≈ 790 K: its gas averages ≈ 985 K, √(1.4·287·985) ≈
         //   629 m/s (±50 K on the walls: 610–645 m/s).
-        // Without it the path keeps the fixed C_TAIL.
-        let run = |gas_temperature: bool| {
+        // Without it the path keeps the fixed C_TAIL, and so it does with only the engine's
+        // gas temperature on (the FV paths' own switch, `fv_paths_gas_temperature`, off).
+        let run = |fv_paths_gas_temperature: bool| {
             let d = ExhaustDef {
-                gas_temperature,
+                gas_temperature: true,
+                fv_paths_gas_temperature,
                 ..def()
             };
             let mut net = ExhaustFv::new(&d, 1, DT);
@@ -1269,7 +1292,38 @@ mod tests {
         let mean = hot.iter().sum::<f64>() / hot.len() as f64;
         assert!((600.0..660.0).contains(&mean), "{hot:?}");
         let cold = run(false);
-        assert!(!cold.is_empty() && cold.iter().all(|&c| c == C_TAIL), "{cold:?}");
+        assert!(
+            !cold.is_empty() && cold.iter().all(|&c| c == C_TAIL),
+            "{cold:?}"
+        );
+    }
+
+    #[test]
+    fn with_the_gas_temperature_each_tail_reports_the_gas_it_lets_out() {
+        // the walk of the test above, to the tail's far end: the tail (NTU ≈ 0.45, wall ≈ 790 K)
+        // takes the collector's ≈ 1030 K gas to 790 + 240·e^-0.45 ≈ 943 K (±50 K on the walls:
+        // 900–990 K). Without it no tail reports a temperature (the fixed C_TAIL gas stands).
+        let run = |fv_paths_gas_temperature: bool| {
+            let d = ExhaustDef {
+                gas_temperature: true,
+                fv_paths_gas_temperature,
+                ..def()
+            };
+            let mut net = ExhaustFv::new(&d, 1, DT);
+            net.set_port_temperature(&[1100.0]);
+            for _ in 0..4 {
+                for _ in 0..64 {
+                    net.add_valve_flow(0, 0.05 * DT, crate::gas::CP * 1100.0);
+                    net.step();
+                }
+                net.set_mean_flow(&[0.05], &[0.05]);
+            }
+            (net.tail_temperatures().to_vec(), net.last_tails().len())
+        };
+        let (hot, n) = run(true);
+        assert!(n == 1 && hot.len() == n, "{hot:?} for {n} tails");
+        assert!((900.0..990.0).contains(&hot[0]), "{hot:?}");
+        assert!(run(false).0.is_empty());
     }
 
     #[test]

@@ -446,10 +446,18 @@ mod tests {
             ..one
         };
         for deg in [141.0, 160.0, 200.0, 260.0] {
-            assert_relative_eq!(pair.flow_area(deg), 2.0 * one.flow_area(deg), max_relative = 1e-12);
+            assert_relative_eq!(
+                pair.flow_area(deg),
+                2.0 * one.flow_area(deg),
+                max_relative = 1e-12
+            );
         }
         let low = one.open_deg + 2.0;
-        assert_relative_eq!(lumped.flow_area(low) / pair.flow_area(low), 0.5f64.sqrt(), max_relative = 1e-3);
+        assert_relative_eq!(
+            lumped.flow_area(low) / pair.flow_area(low),
+            0.5f64.sqrt(),
+            max_relative = 1e-3
+        );
         let y = serde_yaml_ng::to_string(&pair).unwrap();
         assert_eq!(serde_yaml_ng::from_str::<ValveTiming>(&y).unwrap(), pair);
         let j = serde_json::to_string(&pair).unwrap();

@@ -141,6 +141,12 @@ pub struct ExhaustDef {
     /// cooled along the system by its walls, which warm and cool over seconds
     /// ([`crate::pipe_heat`]). Off: the fixed speeds [`C_PRIMARY`], [`C_COLLECTOR`], [`C_TAIL`].
     pub gas_temperature: bool,
+    /// With [`ExhaustDef::gas_temperature`], the finite-volume exhaust's designed paths (the
+    /// linear pipes after its collectors) take their gas's temperature too, as the waveguide's
+    /// pipes do; off, they keep [`C_TAIL`]. Its own switch: an engine fitted to real recordings
+    /// with them at `C_TAIL` (the LFA on Ultra, 2026-10-31) keeps that fit until refitted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fv_paths_gas_temperature: bool,
 }
 
 /// Where the collectors' paths meet: each path ends in a junction with this shared duct, which
@@ -368,16 +374,22 @@ impl Valved {
 
     /// The gas at `t` K and `m` kg/s through the paths (split as [`Self::set_mean_flow`]), then
     /// the tips and the outlets.
-    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) {
+    /// Returns the temperature of the gas the outlets let out together, K.
+    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) -> f64 {
         let (mo, mc) = (m * self.x, m * (1.0 - self.x));
         let to = heat.duct(&mut self.open, t, mo);
         let tc = heat.duct(&mut self.closed, t, mc);
         let t = heat.duct(&mut self.tips, mixed([(to, mo), (tc, mc)].into_iter()), m);
-        // the tips share the flow evenly (an estimate: they are about alike)
-        let mt = m / self.outlets.len().max(1) as f64;
-        for (d, _) in &mut self.outlets {
-            heat.duct(d, t, mt);
+        if self.outlets.is_empty() {
+            return t;
         }
+        // the tips share the flow evenly (an estimate: they are about alike)
+        let mt = m / self.outlets.len() as f64;
+        let mut sum = 0.0;
+        for (d, _) in &mut self.outlets {
+            sum += heat.duct(d, t, mt);
+        }
+        sum / self.outlets.len() as f64
     }
 
     /// The tips' far end splits into the outlets, each radiating from its own end: returns
@@ -938,6 +950,7 @@ impl Default for ExhaustDef {
             branch_bypass: None,
             steepening: true,
             gas_temperature: false,
+            fv_paths_gas_temperature: false,
         }
     }
 }
@@ -1903,10 +1916,12 @@ impl Shared {
 
     /// The branches' gas, mixed at `t` K and `m` kg/s in all, through the shared duct and its
     /// bypass silencer ([`ExhaustDef::gas_temperature`]).
-    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) {
+    /// Returns the temperature of the gas its open end lets out, K.
+    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) -> f64 {
         let t = heat.duct(&mut self.duct, t, m);
-        if let Some(v) = &mut self.valved {
-            v.heat(heat, t, m);
+        match &mut self.valved {
+            Some(v) => v.heat(heat, t, m),
+            None => t,
         }
     }
 
@@ -3897,6 +3912,28 @@ pub(crate) mod tests {
         let yaml: ExhaustDef =
             serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&d).unwrap()).unwrap();
         assert_eq!((json, yaml), (d.clone(), d));
+    }
+
+    #[test]
+    fn the_fv_paths_gas_temperature_round_trips_and_old_files_have_it_off() {
+        let old: ExhaustDef =
+            serde_yaml_ng::from_str("primary_length_m: 0.5\ngas_temperature: true\n").unwrap();
+        assert!(old.gas_temperature && !old.fv_paths_gas_temperature);
+        let d = ExhaustDef {
+            gas_temperature: true,
+            fv_paths_gas_temperature: true,
+            ..ExhaustDef::default()
+        };
+        let json: ExhaustDef = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        let yaml: ExhaustDef =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&d).unwrap()).unwrap();
+        assert_eq!((json, yaml), (d.clone(), d));
+        // off, it is not written: files without it stay as they were
+        assert!(
+            !serde_yaml_ng::to_string(&ExhaustDef::default())
+                .unwrap()
+                .contains("fv_paths_gas_temperature")
+        );
     }
 
     #[test]
