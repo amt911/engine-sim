@@ -2196,3 +2196,13 @@ Experiment (patch `target/scratch-refs/rot/burst/dfco-delay-experiment.patch`, e
   burning late and hot). With Honda's progressive ramp: flat V8 +2.6, crossplane +1.3.
 Every variant rests on ECU calibrations with no source for these cars (delay, retard profile),
 and the idle test's window is the user's to move.
+Implemented on 2026-12-06 with the user's choice (0.5 s, spark retarded, the idle test's window from
+2.5 s): `EngineDef::overrun_fuel_cut_delay_s` (default `OVERRUN_FUEL_CUT_DELAY_S` = 0.5 s), the wait
+counted from the pedal's release (a start's flare, the pedal never pressed, is cut at once: counted
+from the cut-off speed instead, the Renesis stalled after its start flare), the spark held at
+`MAX_RETARD_DEG` and the idle loop held while it waits. Gates (suffix `dfco2`, against `plug2`):
+flat V8 burst +4.8 → +1.4, crossplane +0.9 → +2.5, 13B bridgeport (none) → +3.9; LFA ear peak 14.3
+→ 11.0, lift 11.8 → 11.3. The burst now sits in the first 0.1 s after the lift: the charges already
+drawn burn 40° late and hot. Against the pull's own loudest 0.1 s window instead of its mean (the
+hard limiter modulates the pull ±2 dB): flat V8 +1.0, crossplane +0.7, bridgeport +2.9. The window
+is fragile: the same code in two runs gave the flat V8 +0.4 and +1.4.

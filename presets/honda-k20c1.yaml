@@ -185,6 +185,7 @@ engine:
     wall_reflection: 0.8
   exhaust_reverse_cd_ratio: 0.75
   overrun_fuel_cut_rpm: 1500.0
+  overrun_fuel_cut_delay_s: 0.5
   vehicle:
     name: Honda Civic Type R (FK8)
     mass_kg: 1455.0

@@ -193,6 +193,7 @@ engine:
     wall_reflection: 0.8
   exhaust_reverse_cd_ratio: 0.75
   overrun_fuel_cut_rpm: 1500.0
+  overrun_fuel_cut_delay_s: 0.5
   tip_out_s: 0.2857142857142857
   vehicle:
     name: Flat-plane V8 coupé

@@ -92,6 +92,10 @@ pub struct EngineDef {
     /// Deceleration fuel cut-off: with the throttle closed above this speed no fuel is injected
     /// (what production ECUs do on overrun); 0 disables it.
     pub overrun_fuel_cut_rpm: f64,
+    /// How long the ECU waits, s, once the throttle has closed above
+    /// [`Self::overrun_fuel_cut_rpm`], before it cuts the fuel: it fires on through the wait with
+    /// the spark retarded ([`OVERRUN_FUEL_CUT_DELAY_S`]); 0 cuts at once.
+    pub overrun_fuel_cut_delay_s: f64,
     /// Load-change damping of a drive-by-wire ECU, s: a released pedal's torque request falls
     /// from full to none over at least this long, fuel and spark carrying on, and every actuator
     /// the ECU drives (plate, cam phasers, exhaust valves) follows the request (Bosch, *Gasoline
@@ -249,6 +253,7 @@ impl EngineDef {
             friction: crate::friction::FrictionDef::default(),
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            overrun_fuel_cut_delay_s: OVERRUN_FUEL_CUT_DELAY_S,
             tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
@@ -1237,6 +1242,7 @@ impl EngineDef {
             },
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            overrun_fuel_cut_delay_s: OVERRUN_FUEL_CUT_DELAY_S,
             tip_out_s: 0.0,
             // Okamoto et al., SAE 2011-01-2024, Table 1: red zone 9000 rpm, shutoff 9500
             shutoff_rpm: 9500.0,
@@ -1358,6 +1364,7 @@ impl EngineDef {
             friction: crate::friction::FrictionDef::default(),
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            overrun_fuel_cut_delay_s: OVERRUN_FUEL_CUT_DELAY_S,
             tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
@@ -1527,6 +1534,7 @@ impl EngineDef {
             },
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1300.0,
+            overrun_fuel_cut_delay_s: OVERRUN_FUEL_CUT_DELAY_S,
             tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
@@ -2236,6 +2244,13 @@ pub fn retard_for(efficiency: f64) -> f64 {
 /// ([`Controls::torque_cut`]).
 pub const MAX_RETARD_DEG: f64 = 40.0;
 
+/// The overrun cut-off's delay, s ([`EngineDef::overrun_fuel_cut_delay_s`]). ECUs hold the cut
+/// back after the throttle closes, against the jolt of a sudden torque drop: 0.1–0.5 s (Nissan,
+/// US 4395984), 0.5–1.0 s (Fuji, US 4870933), about 0.5 s with the spark retarded meanwhile
+/// (Honda, US 6907871). The Ferrari 458's recordings fire on 0.4–0.6 s after a lift from 9000 rpm
+/// (`_csD0EgiWoQ`: its speed holds near 6400 rpm, then the sound drops 10 dB at once).
+pub const OVERRUN_FUEL_CUT_DELAY_S: f64 = 0.5;
+
 /// The crank-synchronous channel of a torque cut: the spark retard, ° crank, that takes away
 /// what the charge left (`charge_share` of the charge before the cut) holds above the cut's
 /// share, down to `ignition_efficiency(MAX_RETARD_DEG)` (Bosch: it "uses the cylinder charge
@@ -2548,6 +2563,11 @@ pub struct Engine {
     /// The ECU's injection cut-offs, each with its hysteresis: overrun (pedal released at
     /// speed) and the speed limiter.
     overrun_cut: bool,
+    /// How long the pedal has been up, s: the overrun cut-off's delay runs from its release
+    /// ([`Engine::fuel_cutoffs`]); infinite for an engine whose pedal was never pressed.
+    pedal_up_s: f64,
+    /// On overrun with the fuel still on: the cut-off waiting its delay.
+    overrun_waiting: bool,
     /// The ECU's air channel during a torque cut: the trapped charge it last saw, as a share
     /// of the charge before the cut (`charge_ref`, kg), and the trim on the pedal's throttle
     /// its charge loop holds.
@@ -2890,6 +2910,8 @@ impl Engine {
             plate: 0.0,
             iac_last_rpm: initial_rpm,
             overrun_cut: false,
+            pedal_up_s: f64::INFINITY,
+            overrun_waiting: false,
             charge_ref: 0.0,
             charge_share: 1.0,
             air_trim: 1.0,
@@ -3052,7 +3074,13 @@ impl Engine {
         let raw = (rpm - self.iac_last_rpm) / dt;
         self.iac_last_rpm = rpm;
         self.iac_rate += (raw - self.iac_rate) * (dt / IAC_RATE_TAU_S).min(1.0);
-        if c.throttle > 0.01 || !c.ignition || rpm < 0.4 * target || self.overrun_cut {
+        // on overrun (cut, or waiting its delay) the engine is not idling: the loop holds
+        if c.throttle > 0.01
+            || !c.ignition
+            || rpm < 0.4 * target
+            || self.overrun_cut
+            || self.overrun_waiting
+        {
             self.idle_spark_deg = self.slew_spark(0.0, dt);
             return;
         }
@@ -3125,22 +3153,40 @@ impl Engine {
 
     /// Update the injection cut-offs from the speed and the pedal, each switching off only once
     /// the speed has crossed back past its hysteresis.
-    fn fuel_cutoffs(&mut self, throttle: f64) {
+    fn fuel_cutoffs(&mut self, throttle: f64, dt: f64) {
         let rpm = self.rpm();
         let cut = self.def.overrun_fuel_cut_rpm;
         let resume = (self.def.idle_rpm + FUEL_REACTIVATION_ABOVE_IDLE_RPM)
             .min(cut - FUEL_CUT_HYSTERESIS_RPM);
         // a diesel's governor already gives no fuel above idle with the pedal up
-        self.overrun_cut = self.def.combustion.is_spark()
-            && cut > 0.0
-            && throttle <= 0.01
-            && (rpm > cut || (self.overrun_cut && rpm > resume));
+        let overrun = self.def.combustion.is_spark() && cut > 0.0 && throttle <= 0.01;
+        // the cut waits its delay from the pedal's release (Fuji: from the idle switch closing;
+        // a start's flare, the pedal never pressed, is cut at once)
+        self.pedal_up_s = if throttle <= 0.01 {
+            self.pedal_up_s + dt
+        } else {
+            0.0
+        };
+        let waited = self.pedal_up_s >= self.def.overrun_fuel_cut_delay_s;
+        self.overrun_cut = overrun && ((rpm > cut && waited) || (self.overrun_cut && rpm > resume));
+        self.overrun_waiting = overrun && rpm > cut && !waited;
         let red = if self.def.shutoff_rpm > 0.0 {
             self.def.shutoff_rpm
         } else {
             self.def.redline_rpm
         };
         self.limiter_cut = rpm >= red || (self.limiter_cut && rpm > red - LIMITER_HYSTERESIS_RPM);
+    }
+
+    /// The spark retard, ° crank, the ECU holds through the overrun cut-off's delay: the pedal
+    /// up asks for no torque, so the torque structure takes what the charges still hold away
+    /// with the spark, as far as it goes ([`MAX_RETARD_DEG`]; Bosch 2015, torque structure).
+    fn overrun_retard_deg(&self) -> f64 {
+        if self.overrun_waiting {
+            MAX_RETARD_DEG
+        } else {
+            0.0
+        }
     }
 
     /// The ECU's spark advance for cylinder `i`'s charge, ° BTDC: MBT for its flame.
@@ -3269,7 +3315,7 @@ impl Engine {
         };
         let demand = c.throttle * self.air_trim;
         // the ECU first decides whether it injects, then trims the idle accordingly
-        self.fuel_cutoffs(c.throttle);
+        self.fuel_cutoffs(c.throttle, dt);
         self.idle_control(dt, c);
         self.plate_step(demand, dt);
         self.dashpot_step(self.plate, dt);
@@ -3369,7 +3415,8 @@ impl Engine {
 
         let mut gas_torque = 0.0;
         let spark_rpm = self.rpm();
-        let retard = torque_intervention(c.torque_cut, self.charge_share);
+        let retard =
+            torque_intervention(c.torque_cut, self.charge_share).max(self.overrun_retard_deg());
         let diesel = self.def.combustion.diesel().cloned();
         let n_cyl = self.cyl.len();
         for i in 0..n_cyl {
@@ -6211,7 +6258,10 @@ mod tests {
         // and lifted off: after the charges already injected (0.1 s, 5 cycles a cylinder at
         // 6000 rpm), nothing fires and nothing burns in the exhaust. With the port film it
         // fired 121 times and burnt 4.8 kJ in the exhaust over that second.
-        let mut e = Engine::new(EngineDef::honda_k20c1(), 3000.0, 1);
+        let mut d = EngineDef::honda_k20c1();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 3000.0, 1);
         let dt = 1.0 / 48_000.0;
         let c = |throttle| Controls {
             throttle,
@@ -7226,15 +7276,75 @@ mod tests {
     }
 
     #[test]
+    fn a_released_pedal_keeps_the_injection_through_the_cut_offs_delay() {
+        // The inline-4 at 3000 rpm, over its 1500 rpm cut-off, pedal up: the ECU fires on for its
+        // 0.5 s (Honda, US 6907871; Nissan US 4395984 and Fuji US 4870933 bracket it, 0.1–1.0 s)
+        let mut e = Engine::new(EngineDef::inline4(), 800.0, 1);
+        e.omega = rpm_to_rad_s(3000.0);
+        let dt = 0.01;
+        e.fuel_cutoffs(1.0, dt);
+        for _ in 0..49 {
+            e.fuel_cutoffs(0.0, dt);
+        }
+        assert!(!e.overrun_cut, "cut after 0.49 s");
+        e.fuel_cutoffs(0.0, dt);
+        e.fuel_cutoffs(0.0, dt);
+        assert!(e.overrun_cut, "still firing after 0.51 s");
+        // the pedal pressed again, the wait starts over (Nissan: a throttle reopened within the
+        // delay abandons the cut)
+        e.fuel_cutoffs(0.5, dt);
+        assert!(!e.overrun_cut);
+        for _ in 0..10 {
+            e.fuel_cutoffs(0.0, dt);
+        }
+        assert!(!e.overrun_cut, "the wait did not start over");
+        // a pedal never pressed (a start's flare over the cut-off speed): cut at once
+        let mut e = Engine::new(EngineDef::inline4(), 0.0, 1);
+        e.omega = rpm_to_rad_s(3000.0);
+        e.fuel_cutoffs(0.0, dt);
+        assert!(e.overrun_cut, "a start's flare fired on");
+    }
+
+    #[test]
+    fn through_the_cut_offs_delay_the_spark_is_retarded_and_the_idle_loop_waits() {
+        // The pedal up asks for no torque: a torque-structured ECU takes away what the charges
+        // still hold with the spark at once (Bosch, *Gasoline Engine Management*, 2015, torque
+        // structure: "a rapid reduction in torque ... by retarding the ignition"), to its
+        // MAX_RETARD_DEG. And the engine is on overrun, not idling: the idle loop holds its trim
+        // (left running at 5000 rpm it wound the bypass shut, and the flat-plane V8 stalled once
+        // its fuel came back after a blip)
+        let mut e = Engine::new(EngineDef::inline4(), 800.0, 1);
+        e.omega = rpm_to_rad_s(5000.0);
+        e.fuel_cutoffs(1.0, 0.01);
+        let before = e.iac_integral;
+        e.fuel_cutoffs(0.0, 0.01);
+        assert_eq!(e.overrun_retard_deg(), MAX_RETARD_DEG);
+        e.idle_control(0.01, &Controls::default());
+        assert_eq!(e.iac_integral, before, "the idle loop moved on overrun");
+        // cut, nothing burns: nothing to retard
+        for _ in 0..60 {
+            e.fuel_cutoffs(0.0, 0.01);
+        }
+        assert!(e.overrun_cut);
+        assert_eq!(e.overrun_retard_deg(), 0.0);
+        // the pedal pressed, the driver asks for torque again
+        e.fuel_cutoffs(0.3, 0.01);
+        assert_eq!(e.overrun_retard_deg(), 0.0);
+    }
+
+    #[test]
     fn the_cut_offs_switch_with_their_hysteresis() {
         // Inline-4: idle 800, cut-off 1500 → reactivation at min(800 + 300, 1500 − 100) = 1100;
         // redline 7000 → the limiter resumes at 6800.
         let at = |e: &mut Engine, rpm: f64, throttle: f64| {
             e.omega = rpm_to_rad_s(rpm);
-            e.fuel_cutoffs(throttle);
+            e.fuel_cutoffs(throttle, 1e-3);
             (e.overrun_cut, e.limiter_cut)
         };
-        let mut e = Engine::new(EngineDef::inline4(), 800.0, 1);
+        // the cut-off's delay has its own test: here it cuts at once
+        let mut d = EngineDef::inline4();
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 800.0, 1);
         assert_eq!(at(&mut e, 1200.0, 0.0), (false, false), "below the cut-off");
         assert_eq!(at(&mut e, 1600.0, 0.02), (false, false), "pedal pressed");
         assert_eq!(at(&mut e, 1600.0, 0.0), (true, false));
@@ -7246,7 +7356,9 @@ mod tests {
         assert_eq!(at(&mut e, 6790.0, 1.0), (false, false));
         assert_eq!(at(&mut e, 6900.0, 1.0), (false, false), "stays fuelled");
         // Single: idle 1200, cut-off 1500 → min(1500, 1400) = 1400
-        let mut e = Engine::new(EngineDef::single(), 1200.0, 1);
+        let mut d = EngineDef::single();
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 1200.0, 1);
         assert_eq!(at(&mut e, 1600.0, 0.0), (true, false));
         assert_eq!(at(&mut e, 1450.0, 0.0), (true, false));
         assert_eq!(at(&mut e, 1390.0, 0.0), (false, false));
@@ -7710,7 +7822,10 @@ mod tests {
         // 2026-10-30: the LFA's limiter and overrun cut-offs silenced all ten within 3 ms at
         // 9000 rpm, and their tail's mean flow collapsing that fast was heard as a thump at
         // every gear change).
-        let mut e = Engine::new(EngineDef::inline4(), 4000.0, 1);
+        let mut d = EngineDef::inline4();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 4000.0, 1);
         let on = Controls {
             throttle: 1.0,
             hold_rpm: Some(4000.0),
@@ -8008,7 +8123,10 @@ mod tests {
 
     #[test]
     fn the_primary_holds_products_under_power_and_air_after_a_fuel_cut() {
-        let mut e = Engine::new(EngineDef::inline4(), 4400.0, 1);
+        let mut d = EngineDef::inline4();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 4400.0, 1);
         let wot = Controls {
             throttle: 1.0,
             hold_rpm: Some(4400.0),
@@ -9462,6 +9580,8 @@ mod tests {
         let run = |tip_out_s: f64, driveline_coupled: bool| {
             let mut d = EngineDef::inline4();
             d.tip_out_s = tip_out_s;
+            // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+            d.overrun_fuel_cut_delay_s = 0.0;
             let mut e = Engine::new(d, 6000.0, 1);
             let mut c = Controls {
                 throttle: 1.0,
@@ -9661,6 +9781,8 @@ mod tests {
     fn a_film_of_no_time_constant_holds_no_fuel() {
         // τ = 0 disables the film: a cut delivers nothing at all
         let mut d = EngineDef::lfa_v10();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
         d.intake.film_tau_s = 0.0;
         let mut e = Engine::new(d, 8000.0, 1);
         let hold = |throttle| Controls {

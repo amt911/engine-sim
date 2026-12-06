@@ -167,6 +167,7 @@ engine:
     wall_reflection: 0.8
   exhaust_reverse_cd_ratio: 0.75
   overrun_fuel_cut_rpm: 1300.0
+  overrun_fuel_cut_delay_s: 0.5
   vehicle:
     name: Cross-plane V8 sports car
     mass_kg: 1441.0
