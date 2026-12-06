@@ -1059,3 +1059,9 @@ at load: 1 / 2 / 4 kHz 25 / 46 / 70 % random (LFA chassis dyno, above), −0.5�
   +3.9, but 369 → 262 N·m at 8000), load-change damping in neutral (+0.8, breaks
   `after_a_blip_the_idle_settles_instead_of_hunting`). Probes: `target/scratch-refs/rot/burst/`
   (local; `probes/` holds the examples and the instrumented sources).
+- **Bypass valve gap is a gas plug (2026-12-06).** `Valved::step` solves the valve's branch with
+  `waveguide::plugged_junction`: the quadratic loss plus `exhaust::valve_plug` (inertance
+  ρ·(t + 1.5w)·(1/x − 1), Poiseuille 12μt/(w²x), w = x·D/4, disc t = 2 mm ESTIMATE). A 0.5 mm gap
+  round a 70 mm disc passes 0.84 of a 250 Hz tone and 0.19 of 8 kHz (hand). Flat V8 overrun treble
+  −16…−23 dB re the pull (was −10…−17); burst unchanged. Attribution renders of the drive scene with
+  source families off: `target/scratch-refs/rot/burst/attr/` (`steady.py` prints band drops).

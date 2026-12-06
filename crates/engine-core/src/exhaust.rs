@@ -2,7 +2,7 @@
 //! collectors (N-port junctions), each collector into its own tail pipe, which radiates.
 //! Spec: `docs/superpowers/specs/2026-10-21-exhaust-waveguides.md`.
 
-use crate::waveguide::{Duct, Node, OpenEnd, Pipe, Shunt, junction};
+use crate::waveguide::{Duct, Node, OpenEnd, Pipe, Plug, Shunt, junction};
 use serde::{Deserialize, Serialize};
 
 /// Speeds of sound along the system: gas cools from the port to the tail (≈ 900 → 600 K).
@@ -19,8 +19,12 @@ pub fn tail_impedance() -> f64 {
 
 /// Density of the tail-pipe gas, kg/m³ (see [`tail_impedance`]).
 pub(crate) fn tail_reference_density() -> f64 {
-    let t = C_TAIL * C_TAIL / (crate::gas::GAMMA * crate::gas::R_AIR);
-    crate::units::ATM_PA / (crate::gas::R_AIR * t)
+    crate::units::ATM_PA / (crate::gas::R_AIR * tail_temperature())
+}
+
+/// Temperature of the tail's gas whose speed of sound is [`C_TAIL`], K.
+fn tail_temperature() -> f64 {
+    C_TAIL * C_TAIL / (crate::gas::GAMMA * crate::gas::R_AIR)
 }
 
 /// Amplitude loss per metre (wall friction and heat transfer), frequency-independent. Kirchhoff's
@@ -323,6 +327,8 @@ impl Valved {
             throttle: 0.0,
             travel_s: b.travel_s,
             leak: valve_leak_share(b.valve_clearance_m, exit_diameter(&b.open)),
+            bore: exit_diameter(&b.open),
+            plug: crate::waveguide::Plug::default(),
             x: 0.0,
             shell: Shell::new(
                 b.shell_thickness_m,
@@ -461,9 +467,13 @@ impl Valved {
                 &mut split[..2],
             );
             to_open = open_near; // the shut valve reflects as a wall
+            self.plug.velocity = 0.0;
         } else {
             let loss = valve_loss(opening, rho);
-            crate::waveguide::lossy_junction(
+            (self.plug.resistance, self.plug.inertance) =
+                valve_plug(opening, self.bore, rho, gas_viscosity(tail_temperature()));
+            let mut plugs = [Plug::default(), Plug::default(), self.plug];
+            crate::waveguide::plugged_junction(
                 &[
                     duct_area,
                     self.closed.end_areas().0,
@@ -471,9 +481,12 @@ impl Valved {
                 ],
                 &[arriving, self.closed.at_near(), open_near],
                 &[(0.0, 0.0), (baffle, baffle), (loss, loss)],
+                &mut plugs,
+                dt,
                 z,
                 &mut split,
             );
+            self.plug = plugs[2];
             to_open = split[2];
         }
         // meet: the closed path, the open path (a wall while shut) and the tips
@@ -522,6 +535,30 @@ impl Valved {
 
 /// Contraction coefficient of the bypass valve's jet (sharp-edged orifice).
 const VALVE_CONTRACTION: f64 = 0.61;
+
+/// Thickness of a bypass valve's disc, m: the length of the gas plug in the gap round it.
+/// ESTIMATE: a stainless exhaust flap is a 1.5–3 mm plate.
+const VALVE_DISC_THICKNESS_M: f64 = 0.002;
+
+/// The gas plug in a butterfly valve open by `x` of its pipe's area (bore `bore_m`), in gas of
+/// density `rho` and viscosity `mu`: (resistance, Pa·s/m, inertance, Pa·s²/m) on the pipe's
+/// velocity ([`crate::waveguide::Plug`]). The opening is a ring round the disc, w = x·D/4 wide
+/// (shut, the clearance itself: x = 4c/D, [`valve_leak_share`]); its gas, a plug the disc's
+/// thickness t plus a hole's end corrections long, l = t + 0.75·2w (hydraulic diameter 2w;
+/// Sullivan & Crocker, via Munjal, *Acoustics of Ducts and Mufflers*, 2nd ed., eq. 3.129),
+/// moves 1/x times faster than the pipe's: M = ρ·l·(1/x − 1), none past the pipe's own gas
+/// when open. Through a narrow gap the walls drag it: plane Poiseuille, 12μt/w² on the gap's
+/// velocity (White, *Fluid Mechanics*, §6.6), R = 12μt/(w²·x). Poiseuille is the steady
+/// profile: above ~400 Hz the Stokes layer is thinner than a 0.5 mm gap and the drag grows as
+/// √f, but there the plug's inertance holds the wave back far more.
+fn valve_plug(x: f64, bore_m: f64, rho: f64, mu: f64) -> (f64, f64) {
+    let x = x.min(1.0);
+    let w = x * bore_m / 4.0;
+    let t = VALVE_DISC_THICKNESS_M;
+    let inertance = rho * (t + 0.75 * 2.0 * w) * (1.0 / x - 1.0);
+    let resistance = 12.0 * mu * t / (w * w * x);
+    (resistance, inertance)
+}
 
 /// Pressure-loss factor s (Δp = s·u|u|) of a valve open by `x` of its pipe's area, in gas of
 /// density `rho`; infinite when shut.
@@ -2096,6 +2133,10 @@ pub(crate) struct Valved {
     travel_s: f64,
     /// [`Bypass::valve_clearance_m`].
     leak: f64,
+    /// Bore of the open path's entry, m, and the gas plug in the valve's opening
+    /// ([`valve_plug`]).
+    bore: f64,
+    plug: crate::waveguide::Plug,
     /// Opening fraction, 0 shut … 1 open.
     x: f64,
     /// [`Bypass::shell_thickness_m`]: the inlet chamber's wall.
@@ -4110,6 +4151,70 @@ pub(crate) mod tests {
         assert!(
             (early - 172.8).abs() < 4.0,
             "the leak arrives {early} steps early"
+        );
+    }
+
+    #[test]
+    fn a_butterflys_gas_plug_is_the_ring_round_its_disc() {
+        // The opening x of a bore D as a ring round the disc, w = x·D/4 wide (the clearance
+        // itself when shut: x = 4c/D), its plug t + 0.75·2w long (a hole's end corrections,
+        // Sullivan & Crocker via Munjal eq. 3.129). By hand, 0.5 mm round a 70 mm disc (x =
+        // 0.0285714) of 2 mm in gas of ρ 0.5, μ 3e-5: M = ρ·l·(1/x − 1) = 0.5·0.00275·34 =
+        // 0.04675 Pa·s²/m; plane Poiseuille through the gap (White, *Fluid Mechanics*, §6.6),
+        // R = 12μt/(w²·x) = 7.2e-7/7.142857e-9 = 100.8 Pa·s/m
+        let (r, m) = valve_plug(4.0 * 0.0005 / 0.07, 0.07, 0.5, 3e-5);
+        assert!((m - 0.04675).abs() < 1e-6, "inertance {m}");
+        assert!((r - 100.8).abs() < 1e-3, "resistance {r}");
+        // open, the disc stands edge-on: no plug past the pipe's own gas, the gap's wall far
+        let (r, m) = valve_plug(1.0, 0.07, 0.5, 3e-5);
+        assert_eq!(m, 0.0);
+        assert!(r < 0.01, "resistance {r}");
+    }
+
+    #[test]
+    fn a_shut_valves_gap_holds_back_the_highs() {
+        // The gap round a shut disc is a short hole: its gas moves as one plug, an inertance
+        // jωρl/S in the way of the waves (Munjal, *Acoustics of Ducts and Mufflers*, 2nd ed.,
+        // eq. 2.49), so it passes a low tone and holds back a high one. Its share of what the
+        // open valve passes, τ(f), falls with frequency: by hand, a 0.5 mm gap round a 70 mm disc
+        // of 2 mm (plug ρ·(t + 0.75·2w)/x = 0.053 Pa·s²/m, Poiseuille 104 Pa·s/m) between
+        // pipes of ρc 283 passes 2z/|2z + R + jωM| = 0.84 at 250 Hz and 0.19 at 8 kHz. A quadratic
+        // loss alone holds back nothing of a faint wave (its resistance is ρK|u|): τ = 1 at both
+        let dt = 1.0 / 192_000.0;
+        let heard = |clearance_m: f64, rpm: f64, f: f64| {
+            let mut d = valved_banks();
+            d.merge
+                .as_mut()
+                .unwrap()
+                .bypass
+                .as_mut()
+                .unwrap()
+                .valve_clearance_m = clearance_m;
+            let mut net = ExhaustNet::new(&d, 2, dt);
+            net.set_engine_speed(rpm);
+            for _ in 0..(0.4 / dt) as usize {
+                net.step(&[0.0, 0.0]);
+            }
+            let w = std::f64::consts::TAU * f * dt;
+            (0..(0.05 / dt) as usize)
+                .map(|k| net.step(&[1e-4 * (w * k as f64).sin(), 0.0]))
+                .skip((0.02 / dt) as usize)
+                .collect::<Vec<f64>>()
+        };
+        let share = |f: f64| {
+            let sealed = heard(0.0, 1000.0, f);
+            let gap = heard(0.0005, 1000.0, f);
+            let open = heard(0.0, 5000.0, f);
+            let rms = |a: &[f64], b: &[f64]| {
+                (a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
+            };
+            rms(&gap, &sealed) / rms(&open, &sealed)
+        };
+        let (low, high) = (share(250.0), share(8000.0));
+        assert!(low > 0.5, "the gap passes {low} of the low tone");
+        assert!(
+            high < 0.5 * low,
+            "the gap passes {high} of the high tone, {low} of the low"
         );
     }
 

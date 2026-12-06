@@ -2152,3 +2152,19 @@ limiter cut sends ×2.5 the collector's usual rms (every ~0.11 s), and those are
 the burst is measured against. Cam phaser rate: Moriya et al. (SAE 960579, Fig. 13) measure VVT-i
 at 70–145 °CA/s (1000–2000 rpm, 100 °C oil), but the ECU limits the target's rate to 25–40 °/s
 (US 7,467,611); the 300 °/s that took 2.2 dB off has no source.
+
+**A shut bypass valve's clearance passed the highs whole, and made more of them (2026-12-06).**
+The flat-plane V8's steady overrun kept its 4–12 kHz only 7–12 dB under the pull with the exhaust
+alone (intake, block, mechanical and flow sources off change nothing there), while its mids fell
+14–18 dB. The real 458 (`_csD0EgiWoQ`, 0.7–1.5 s after three lifts) drops 4–12 kHz by 21–29 dB.
+Ablations with the exhaust alone: valve sealed (no clearance) −40…−44 dB, valve held open −23…−28
+dB, shut with its 0.5 mm clearance −7…−12 dB. So the gap passed more treble than the fully open
+valve. Cause: the valve was a quasi-steady loss s·u|u| on the wave's velocity, with no gas in the
+gap. A faint wave sees a resistance of ρK|u|, close to zero, so the highs crossed the shut valve
+whole, and the √Δp law distorted the low-frequency swing at each zero crossing. Fix: the gap's gas
+moves as one plug, an inertance ρ·l·(1/x − 1) with l = t + 0.75·2w (Munjal eqs. 2.49, 3.129),
+plus plane Poiseuille drag through the gap (`waveguide::Plug`, `plugged_junction`,
+`exhaust::valve_plug`). Exhaust alone, overrun treble now −14…−22 dB; whole scene −16…−23 (was
+−10…−17). The lift-off burst is unchanged (+4.8): it peaks in the first 0.2 s, before the valve
+has moved. The remaining gap to the sealed valve is the clearance itself (0.5 mm, an ESTIMATE).
+The LFA's perforated baffle (3 % open) is the same quadratic loss without a plug.
