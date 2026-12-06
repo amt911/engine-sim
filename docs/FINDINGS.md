@@ -2135,3 +2135,20 @@ against it to 3.1 bar: the primaries' tuning turns over. On the real car (`_csD0
 premise holds. The tip-out ramp in neutral that passed it on `f386c23` (+0.8) is wrong for neutral:
 it carries a blip 0.29 s on, to 7600 rpm, and the flat V8's idle is still 74 % high 2.3 s later
 (`after_a_blip_the_idle_settles_instead_of_hunting`).
+
+**Where the flat-plane V8's lift-off burst is made (2026-12-06, probe on branch 0 at 384 kHz).**
+Through the lift, the port's pressure swing falls (42 → 34 kPa rms) and each primary's far end
+holds (≈ 9 kPa). The collector's outlet rises +1.7 dB (11.5 → 14.1 kPa) with +1.2 dB of its first
+difference, and the wave it sends into the designed path gains +2.3 dB of first difference. The
+path's steepening turns that into the +10 dB at 4–12 kHz. The collectors' mixing of the
+transitional cycles lifts the amplitude a little, and the steepened lines amplify it. Two
+things that are not it: (1) the walk's per-cycle gas temperature. On the limiter, the whole path's
+sound speed jumps 428 ↔ 616 m/s from one cycle to the next, because each walk hands the latest
+cycle's port temperature (cold on a cut cycle) to every pipe at once, with no transport. Lagging
+the path's sound speed by 0.2 s changes the burst only from +4.8 to +4.5, and 10 ms from +4.8 to
++5.2 (same result on 2026-12-04: +5.8). Still a modelling flaw worth fixing: the gas of one cycle
+is a slug that travels the path. (2) The limiter's own events: the first firing after each
+limiter cut sends ×2.5 the collector's usual rms (every ~0.11 s), and those are in the pull window
+the burst is measured against. Cam phaser rate: Moriya et al. (SAE 960579, Fig. 13) measure VVT-i
+at 70–145 °CA/s (1000–2000 rpm, 100 °C oil), but the ECU limits the target's rate to 25–40 °/s
+(US 7,467,611); the 300 °/s that took 2.2 dB off has no source.
