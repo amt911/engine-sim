@@ -329,6 +329,15 @@ impl Valved {
             leak: valve_leak_share(b.valve_clearance_m, exit_diameter(&b.open)),
             bore: exit_diameter(&b.open),
             plug: crate::waveguide::Plug::default(),
+            baffle_plug: {
+                let (resistance, inertance) =
+                    baffle_plug(b.baffle_open_area, tail_reference_density(), C_TAIL);
+                crate::waveguide::Plug {
+                    resistance,
+                    inertance,
+                    velocity: 0.0,
+                }
+            },
             x: 0.0,
             shell: Shell::new(
                 b.shell_thickness_m,
@@ -459,20 +468,24 @@ impl Valved {
         let mut split = [0.0; 3];
         let (to_open, to_tips_from_open);
         if shut {
-            crate::waveguide::lossy_junction(
+            let mut plugs = [Plug::default(), self.baffle_plug];
+            crate::waveguide::plugged_junction(
                 &[duct_area, self.closed.end_areas().0],
                 &[arriving, self.closed.at_near()],
                 &[(0.0, 0.0), (baffle, baffle)],
+                &mut plugs,
+                dt,
                 z,
                 &mut split[..2],
             );
+            self.baffle_plug = plugs[1];
             to_open = open_near; // the shut valve reflects as a wall
             self.plug.velocity = 0.0;
         } else {
             let loss = valve_loss(opening, rho);
             (self.plug.resistance, self.plug.inertance) =
                 valve_plug(opening, self.bore, rho, gas_viscosity(tail_temperature()));
-            let mut plugs = [Plug::default(), Plug::default(), self.plug];
+            let mut plugs = [Plug::default(), self.baffle_plug, self.plug];
             crate::waveguide::plugged_junction(
                 &[
                     duct_area,
@@ -486,7 +499,7 @@ impl Valved {
                 z,
                 &mut split,
             );
-            self.plug = plugs[2];
+            (self.baffle_plug, self.plug) = (plugs[1], plugs[2]);
             to_open = split[2];
         }
         // meet: the closed path, the open path (a wall while shut) and the tips
@@ -558,6 +571,27 @@ fn valve_plug(x: f64, bore_m: f64, rho: f64, mu: f64) -> (f64, f64) {
     let inertance = rho * (t + 0.75 * 2.0 * w) * (1.0 / x - 1.0);
     let resistance = 12.0 * mu * t / (w * w * x);
     (resistance, inertance)
+}
+
+/// Holes of a perforated baffle, m: their diameter and the plate's thickness. ESTIMATE: the
+/// defaults of Rao & Munjal's perforate measurements (Munjal, *Acoustics of Ducts and Mufflers*,
+/// 2nd ed., §3.9), 3.5 mm holes in a 1/16 in plate; the LFA's patent says only "small holes"
+/// (JP 2008-169751 A, 小孔 20A).
+const BAFFLE_HOLE_M: f64 = 0.0035;
+const BAFFLE_PLATE_M: f64 = 0.0015875;
+
+/// The gas plugs in a perforated baffle of `open_area` (its holes' share of the pipe), in gas of
+/// density `rho` and sound speed `c`: (resistance, Pa·s/m, inertance, Pa·s²/m) on the pipe's
+/// velocity ([`crate::waveguide::Plug`]). Each hole's gas moves as one mass t + 0.75·d long,
+/// 1/σ times faster than the pipe's (none past the pipe's own: (1/σ − 1)), against the
+/// perforate's resistance 6e-3·ρc/σ (Sullivan & Crocker, stationary medium, via Munjal eq.
+/// 3.129). None without a baffle (σ ≥ 1).
+fn baffle_plug(open_area: f64, rho: f64, c: f64) -> (f64, f64) {
+    if open_area >= 1.0 {
+        return (0.0, 0.0);
+    }
+    let inertance = rho * (BAFFLE_PLATE_M + 0.75 * BAFFLE_HOLE_M) * (1.0 / open_area - 1.0);
+    (6e-3 * rho * c / open_area, inertance)
 }
 
 /// Pressure-loss factor s (Δp = s·u|u|) of a valve open by `x` of its pipe's area, in gas of
@@ -2137,6 +2171,8 @@ pub(crate) struct Valved {
     /// ([`valve_plug`]).
     bore: f64,
     plug: crate::waveguide::Plug,
+    /// The gas plugs in the baffle's holes ([`baffle_plug`]).
+    baffle_plug: crate::waveguide::Plug,
     /// Opening fraction, 0 shut … 1 open.
     x: f64,
     /// [`Bypass::shell_thickness_m`]: the inlet chamber's wall.
@@ -4169,6 +4205,56 @@ pub(crate) mod tests {
         let (r, m) = valve_plug(1.0, 0.07, 0.5, 3e-5);
         assert_eq!(m, 0.0);
         assert!(r < 0.01, "resistance {r}");
+    }
+
+    #[test]
+    fn a_perforated_baffles_holes_carry_their_gas() {
+        // Each hole's gas a plug t + 0.75·d long, 1/σ times faster than the pipe's, and the
+        // perforate's own resistance 6e-3·ρc/σ (Sullivan & Crocker, via Munjal, *Acoustics of
+        // Ducts and Mufflers*, 2nd ed., eq. 3.129), holes 3.5 mm in a 1/16 in plate. By hand,
+        // σ = 0.03 in gas of ρ 0.5, c 500: M = 0.5·(0.0015875 + 0.002625)·(1/0.03 − 1) =
+        // 0.068102 Pa·s²/m, R = 6e-3·250/0.03 = 50 Pa·s/m; no baffle (σ = 1), no plug
+        let (r, m) = baffle_plug(0.03, 0.5, 500.0);
+        assert!((m - 0.068_102).abs() < 1e-6, "inertance {m}");
+        assert!((r - 50.0).abs() < 1e-9, "resistance {r}");
+        assert_eq!(baffle_plug(1.0, 0.5, 500.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_baffles_holes_hold_back_the_highs() {
+        // The same plug in the holes of the closed path's baffle: with the valve sealed shut,
+        // what a 3 % baffle passes of what the bare path does falls with frequency (by hand,
+        // 2z/|2z + R + jωM| = 0.91 at 250 Hz, 0.16 at 8 kHz, z = 283 Pa·s/m). A quadratic loss
+        // alone passes a faint wave whole at both
+        let dt = 1.0 / 192_000.0;
+        let heard = |open_area: f64, f: f64| {
+            let mut d = valved_banks();
+            d.merge
+                .as_mut()
+                .unwrap()
+                .bypass
+                .as_mut()
+                .unwrap()
+                .baffle_open_area = open_area;
+            let mut net = ExhaustNet::new(&d, 2, dt);
+            net.set_engine_speed(1000.0);
+            for _ in 0..(0.4 / dt) as usize {
+                net.step(&[0.0, 0.0]);
+            }
+            let w = std::f64::consts::TAU * f * dt;
+            let out: Vec<f64> = (0..(0.05 / dt) as usize)
+                .map(|k| net.step(&[1e-4 * (w * k as f64).sin(), 0.0]))
+                .skip((0.02 / dt) as usize)
+                .collect();
+            (out.iter().map(|v| v * v).sum::<f64>() / out.len() as f64).sqrt()
+        };
+        let share = |f: f64| heard(0.03, f) / heard(1.0, f);
+        let (low, high) = (share(250.0), share(8000.0));
+        assert!(low > 0.5, "the baffle passes {low} of the low tone");
+        assert!(
+            high < 0.5 * low,
+            "the baffle passes {high} of the high tone, {low} of the low"
+        );
     }
 
     #[test]

@@ -2167,4 +2167,8 @@ plus plane Poiseuille drag through the gap (`waveguide::Plug`, `plugged_junction
 `exhaust::valve_plug`). Exhaust alone, overrun treble now −14…−22 dB; whole scene −16…−23 (was
 −10…−17). The lift-off burst is unchanged (+4.8): it peaks in the first 0.2 s, before the valve
 has moved. The remaining gap to the sealed valve is the clearance itself (0.5 mm, an ESTIMATE).
-The LFA's perforated baffle (3 % open) is the same quadratic loss without a plug.
+The LFA's perforated baffle (3 % open) had the same quadratic loss without a plug; its holes now
+carry theirs too (`exhaust::baffle_plug`: t + 0.75·d, 6e-3·ρc/σ, Sullivan & Crocker via Munjal eq.
+3.129; holes 3.5 mm in a 1/16 in plate, an ESTIMATE). LFA gates: blind2 loses its hnr fail at bin 2
+and its echo fail (hnr median 10.6 → 10.4), ear peak 14.6 → 14.3; low-mid wind −24.0 → −23.4 dB
+(spectral bound −21.1 passes; regress vs sep1 flags +1.2).
