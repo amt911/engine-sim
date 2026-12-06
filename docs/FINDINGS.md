@@ -2206,3 +2206,7 @@ flat V8 burst +4.8 → +1.4, crossplane +0.9 → +2.5, 13B bridgeport (none) →
 drawn burn 40° late and hot. Against the pull's own loudest 0.1 s window instead of its mean (the
 hard limiter modulates the pull ±2 dB): flat V8 +1.0, crossplane +0.7, bridgeport +2.9. The window
 is fragile: the same code in two runs gave the flat V8 +0.4 and +1.4.
+Then (user's choice, same day) the spark retards progressively over `OVERRUN_RETARD_RAMP_S` = 0.1 s
+(Honda US 6907871; ESTIMATE of the ramp), so the charges drawn before the lift burn near their best
+spark. Gates (suffix `dfco3`): lift-off burst flat V8 +0.5, crossplane −1.4, 13B bridgeport −0.6,
+all passing; LFA ear peak 10.3. Every other red is the branch's earlier one.

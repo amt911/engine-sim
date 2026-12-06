@@ -2251,6 +2251,12 @@ pub const MAX_RETARD_DEG: f64 = 40.0;
 /// (`_csD0EgiWoQ`: its speed holds near 6400 rpm, then the sound drops 10 dB at once).
 pub const OVERRUN_FUEL_CUT_DELAY_S: f64 = 0.5;
 
+/// How long the ECU takes to retard the spark to [`MAX_RETARD_DEG`] once the pedal is up and
+/// the overrun cut-off waits, s: progressively (Honda, US 6907871; Bosch's load-change damping
+/// lets the torque request fall, not drop). ESTIMATE: two to three cycles at 6000 rpm, so the
+/// charges already drawn when the pedal lifts burn near their best spark, not 40° late and hot.
+const OVERRUN_RETARD_RAMP_S: f64 = 0.1;
+
 /// The crank-synchronous channel of a torque cut: the spark retard, ° crank, that takes away
 /// what the charge left (`charge_share` of the charge before the cut) holds above the cut's
 /// share, down to `ignition_efficiency(MAX_RETARD_DEG)` (Bosch: it "uses the cylinder charge
@@ -3180,10 +3186,11 @@ impl Engine {
 
     /// The spark retard, ° crank, the ECU holds through the overrun cut-off's delay: the pedal
     /// up asks for no torque, so the torque structure takes what the charges still hold away
-    /// with the spark, as far as it goes ([`MAX_RETARD_DEG`]; Bosch 2015, torque structure).
+    /// with the spark (Bosch 2015, torque structure), retarding it progressively over
+    /// [`OVERRUN_RETARD_RAMP_S`] as far as it goes ([`MAX_RETARD_DEG`]).
     fn overrun_retard_deg(&self) -> f64 {
         if self.overrun_waiting {
-            MAX_RETARD_DEG
+            MAX_RETARD_DEG * (self.pedal_up_s / OVERRUN_RETARD_RAMP_S).min(1.0)
         } else {
             0.0
         }
@@ -7307,10 +7314,10 @@ mod tests {
 
     #[test]
     fn through_the_cut_offs_delay_the_spark_is_retarded_and_the_idle_loop_waits() {
-        // The pedal up asks for no torque: a torque-structured ECU takes away what the charges
-        // still hold with the spark at once (Bosch, *Gasoline Engine Management*, 2015, torque
-        // structure: "a rapid reduction in torque ... by retarding the ignition"), to its
-        // MAX_RETARD_DEG. And the engine is on overrun, not idling: the idle loop holds its trim
+        // The pedal up asks for no torque: the ECU takes away what the charges still hold with
+        // the spark (Bosch, *Gasoline Engine Management*, 2015, torque structure: "a rapid
+        // reduction in torque ... by retarding the ignition"), retarding it progressively (Honda,
+        // US 6907871) over OVERRUN_RETARD_RAMP_S to MAX_RETARD_DEG: 0.01 s in, a tenth of it. And the engine is on overrun, not idling: the idle loop holds its trim
         // (left running at 5000 rpm it wound the bypass shut, and the flat-plane V8 stalled once
         // its fuel came back after a blip)
         let mut e = Engine::new(EngineDef::inline4(), 800.0, 1);
@@ -7318,9 +7325,17 @@ mod tests {
         e.fuel_cutoffs(1.0, 0.01);
         let before = e.iac_integral;
         e.fuel_cutoffs(0.0, 0.01);
-        assert_eq!(e.overrun_retard_deg(), MAX_RETARD_DEG);
+        let first = e.overrun_retard_deg();
+        assert!(
+            (first - 0.1 * MAX_RETARD_DEG).abs() < 1e-9,
+            "retard {first}"
+        );
         e.idle_control(0.01, &Controls::default());
         assert_eq!(e.iac_integral, before, "the idle loop moved on overrun");
+        for _ in 0..10 {
+            e.fuel_cutoffs(0.0, 0.01);
+        }
+        assert_eq!(e.overrun_retard_deg(), MAX_RETARD_DEG);
         // cut, nothing burns: nothing to retard
         for _ in 0..60 {
             e.fuel_cutoffs(0.0, 0.01);
