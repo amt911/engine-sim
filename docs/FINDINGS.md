@@ -2172,3 +2172,27 @@ carry theirs too (`exhaust::baffle_plug`: t + 0.75·d, 6e-3·ρc/σ, Sullivan & 
 3.129; holes 3.5 mm in a 1/16 in plate, an ESTIMATE). LFA gates: blind2 loses its hnr fail at bin 2
 and its echo fail (hnr median 10.6 → 10.4), ear peak 14.6 → 14.3; low-mid wind −24.0 → −23.4 dB
 (spectral bound −21.1 passes; regress vs sep1 flags +1.2).
+
+**The real 458 keeps firing about 0.5 s after a lift; the sim cuts the fuel at once (2026-12-06).**
+Tracked on `_csD0EgiWoQ` (79.85 s, 103.25 s): from 9000 rpm the engine falls to about 6400 rpm in
+0.3 s (free deceleration, about 8000 rpm/s), holds 6300–6500 rpm for 0.4–0.6 s while the sound
+holds its plateau, then drops about 10 dB. Holding speed takes positive torque, so the injection
+is still on. ECUs delay the overrun fuel cut-off after the throttle closes, against the jolt of a
+sudden torque drop: Nissan US 4395984 (0.1–0.5 s or 2–10 revolutions, lower gears), Fuji US
+4870933 (0.5–1.0 s, any gear, with a dashpot on the idle air valve), Honda US 6907871 (≈0.5 s,
+spark retarded progressively over the delay). Our `fuel_cutoffs` cuts on the pedal at once.
+Experiment (patch `target/scratch-refs/rot/burst/dfco-delay-experiment.patch`, env-driven):
+- 0.5 s delay alone: flat V8 burst +4.8 → −0.3 in one render, but the idle loop wound the bypass
+  shut while the engine still fired at 5000 rpm, and the flat V8 stalled after a blip.
+- Holding the idle loop through the delay (the ECU is in overrun, not idle) fixes the stall, but
+  the K20A then reaches its idle about 0.5 s later, so `after_a_blip_the_idle_settles_instead_of_hunting`
+  sees its 1020 rpm catch (28 %) inside its window, which starts 2 s after the release.
+- Gates with delay and hold (suffix `dfcod5`): the flat V8 burst is +3.1, the crossplane goes from
+  +0.9 to +2.0 (FAIL), and the LFA ear peak drops from 14.3 to 10.8. With the engine on the limiter,
+  the hard cut keeps cycling through the delay, and its first firing after each cut lands in the
+  burst window.
+- Spark held fully retarded (40°) through the delay, as a torque-structured ECU would with zero
+  torque asked: flat V8 +0.4 (pass), crossplane +2.1 (its first 0.1 s, the charges in flight
+  burning late and hot). With Honda's progressive ramp: flat V8 +2.6, crossplane +1.3.
+Every variant rests on ECU calibrations with no source for these cars (delay, retard profile),
+and the idle test's window is the user's to move.
