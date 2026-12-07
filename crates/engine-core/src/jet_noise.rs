@@ -25,6 +25,8 @@ const RHO_AMBIENT: f64 = 1.204;
 const P_REF: f64 = 20e-6;
 /// Strouhal number of the spectrum's peak, f·D/V.
 const PEAK_STROUHAL: f64 = 0.2;
+/// Quality factor of the band-pass: about two octaves between its −3 dB points.
+const BAND_Q: f64 = 0.7;
 
 /// Overall sound pressure level of a round jet of exit velocity `v` (m/s, outflow > 0), exit
 /// diameter `d` (m) and density `rho_jet` (kg/m³), heard at `r` metres (dB re 20 µPa).
@@ -63,20 +65,21 @@ fn jet_p_rms(v: f64, d: f64, rho_jet: f64, r: f64) -> f64 {
 }
 
 /// The jet noise of one tail pipe as a pressure signal at the listener: seeded white noise
-/// through Tam's fine-scale spectrum ([`FineScale`], the turbulent mixing noise heard at 90° to
-/// a jet; as the valve jets') peaking at the exit velocity's Strouhal frequency, scaled to the
-/// correlation's level.
+/// through a band-pass that follows the exit velocity, scaled to the correlation's level.
 #[derive(Debug, Clone)]
 pub struct JetNoise {
     rng: u64,
-    spectrum: FineScale,
+    // band-pass state (the SVF's two integrators)
+    s1: f64,
+    s2: f64,
 }
 
 impl JetNoise {
     pub fn new(seed: u64) -> Self {
         Self {
             rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
-            spectrum: FineScale::new(),
+            s1: 0.0,
+            s2: 0.0,
         }
     }
 
@@ -90,18 +93,42 @@ impl JetNoise {
         let n = self.white();
         let p_rms = jet_p_rms(v, d, rho_jet, r);
         if p_rms == 0.0 {
-            // nothing blows out: no jet, no sound. The filter runs down on silence, so the
+            // nothing blows out: no jet, no sound. The band-pass runs down on silence, so the
             // next outflow starts from rest (its state is unit noise, not pascals)
-            self.spectrum
-                .process(0.0, self.spectrum.f_peak.max(20.0), dt);
+            self.band(0.0, 20.0, dt);
             return 0.0;
         }
-        // the shape (to 50·f_F) inside the band the steps resolve
-        let f_peak = (PEAK_STROUHAL * v / d).clamp(20.0, 0.05 / dt);
-        // unit white noise through the shape keeps 2·f_F·∫G/fs of its variance
-        let kept = (2.0 * f_peak * ValveJet::SHAPE_INTEGRAL * dt).sqrt();
-        p_rms / kept * self.spectrum.process(n, f_peak, dt)
+        let fs = 1.0 / dt;
+        let fc = (PEAK_STROUHAL * v / d).clamp(20.0, 0.2 * fs);
+        // white noise through the peak-gain-1 band-pass keeps α/(1 + α) of its variance (the
+        // sum of its squared impulse response, exact; π·fc/(Q·fs) only while fc ≪ fs)
+        let alpha = band_alpha(fc, dt);
+        let norm = ((1.0 + alpha) / alpha).sqrt();
+        p_rms * norm * self.band(n, fc, dt)
     }
+
+    /// Band-pass (0 dB peak) at `fc`, Q = BAND_Q: the trapezoidal state-variable filter of
+    /// A. Simper ("Linear trapezoidal integrated SVF", Cytomic, 2013). As a fixed filter it is
+    /// the same prewarped bilinear transform as the RBJ cookbook's band-pass (so the variance
+    /// kept, α/(1 + α), is unchanged); unlike a direct-form biquad its state stays bounded while
+    /// `fc` jumps every sample, as it does when the exit flow keeps reversing.
+    fn band(&mut self, x: f64, fc: f64, dt: f64) -> f64 {
+        let g = (PI * fc * dt).tan();
+        let k = 1.0 / BAND_Q;
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let (a2, a3) = (g * a1, g * g * a1);
+        let v3 = x - self.s2;
+        let v1 = a1 * self.s1 + a2 * v3;
+        let v2 = self.s2 + a2 * self.s1 + a3 * v3;
+        self.s1 = 2.0 * v1 - self.s1;
+        self.s2 = 2.0 * v2 - self.s2;
+        k * v1
+    }
+}
+
+/// The RBJ band-pass's α = sin(ω₀)/(2Q) (Bristow-Johnson, "Audio EQ Cookbook").
+fn band_alpha(fc: f64, dt: f64) -> f64 {
+    (2.0 * PI * fc * dt).sin() / (2.0 * BAND_Q)
 }
 
 /// The fine-scale turbulence similarity spectrum of jet mixing noise, G(f/f_F) of Tam,
@@ -170,17 +197,13 @@ impl FineScale {
 /// the same correlation as a tail jet's ([`jet_oaspl_db`], ARP876), with the port's gas as the
 /// medium (ρc² = γp: at one pressure the correlation needs no correction for hot gas); its
 /// acoustic power W = 4πr²·p²/(ρc) goes into the primary of area `a_pipe` as plane waves (below
-/// the first cut-on, 1.84c/πD), half downstream: p = √(½·W·ρc/A). `valves` alike valves share
-/// `a_curtain`: each is its own jet of 1/`valves` of it, uncorrelated with the others — their
-/// powers (each ∝ its area) add to the one jet's, the diameter each jet mixes over is its own.
-/// Returns (the plane-wave rms pressure it sends down the pipe, Pa; the jet's speed, m/s; one
-/// valve's jet diameter, m); 0 Pa with the valve shut or the flow reversed.
+/// the first cut-on, 1.84c/πD), half downstream: p = √(½·W·ρc/A). The plane-wave rms pressure
+/// it sends down the pipe, Pa; 0 with the valve shut or the flow reversed.
 pub fn valve_jet_level(
     (p_cyl, t_cyl): (f64, f64),
     (p_port, t_port): (f64, f64),
     a_curtain: f64,
     a_pipe: f64,
-    valves: u32,
 ) -> (f64, f64, f64) {
     use crate::gas::{CP, GAMMA, R_AIR};
     if a_curtain <= 0.0 || p_port >= p_cyl || t_cyl <= 0.0 || t_port <= 0.0 {
@@ -194,7 +217,7 @@ pub fn valve_jet_level(
     // ρ_jet / ρ_port, both ideal gas
     let density_ratio = p_cyl * r_g * t_port / (t_cyl * p_port);
     let c_a = (GAMMA * R_AIR * t_port).sqrt();
-    let d = (4.0 * a_curtain / (PI * f64::from(valves.max(1)))).sqrt();
+    let d = (4.0 * a_curtain / PI).sqrt();
     let m = u / c_a;
     let sqrt_m = m.sqrt();
     let m35 = m * m * m * sqrt_m;
@@ -233,11 +256,10 @@ impl ValveJet {
         port: (f64, f64),
         a_curtain: f64,
         a_pipe: f64,
-        valves: u32,
         dt: f64,
     ) -> f64 {
         let white = white(&mut self.rng);
-        let (level, u, d) = valve_jet_level(cyl, port, a_curtain, a_pipe, valves);
+        let (level, u, d) = valve_jet_level(cyl, port, a_curtain, a_pipe);
         if level == 0.0 {
             self.spectrum
                 .process(0.0, self.spectrum.f_peak.max(1.0), dt);
@@ -344,34 +366,18 @@ mod tests {
         // 4π·6.497²/(0.38715·601.4) = 2.278 W, half of it down a 42 mm primary (1.3854e-3 m²):
         // √(½·2.278·232.83/1.3854e-3) = 437.5 Pa
         let a_pipe = PI * 0.25 * 0.042 * 0.042;
-        let (p, u, _) = valve_jet_level((3e5, 1200.0), (1e5, 900.0), 4e-4, a_pipe, 1);
+        let (p, u, _) = valve_jet_level((3e5, 1200.0), (1e5, 900.0), 4e-4, a_pipe);
         assert!((u - 633.9).abs() < 0.2, "{u} m/s");
         assert!((p / 437.5 - 1.0).abs() < 0.01, "{p} Pa");
         // shut, or the port above the cylinder (reversion): no jet
         assert_eq!(
-            valve_jet_level((3e5, 1200.0), (1e5, 900.0), 0.0, a_pipe, 1).0,
+            valve_jet_level((3e5, 1200.0), (1e5, 900.0), 0.0, a_pipe).0,
             0.0
         );
         assert_eq!(
-            valve_jet_level((1e5, 900.0), (1.2e5, 900.0), 4e-4, a_pipe, 1).0,
+            valve_jet_level((1e5, 900.0), (1.2e5, 900.0), 4e-4, a_pipe).0,
             0.0
         );
-    }
-
-    #[test]
-    fn a_pair_of_valves_are_two_jets_of_half_the_curtain() {
-        // the jet above through 4 cm² as two valves of 2 cm² each: their powers add to the one
-        // jet's (437.5 Pa down the pipe, as there), each mixes over its own diameter,
-        // √(4·2e-4/π) = 15.958 mm where the one jet had √(4·4e-4/π) = 22.568 mm
-        let a_pipe = PI * 0.25 * 0.042 * 0.042;
-        let (one, _, d1) = valve_jet_level((3e5, 1200.0), (1e5, 900.0), 4e-4, a_pipe, 1);
-        let (two, _, d2) = valve_jet_level((3e5, 1200.0), (1e5, 900.0), 4e-4, a_pipe, 2);
-        assert!(
-            (two / 437.5 - 1.0).abs() < 0.01 && (two / one - 1.0).abs() < 1e-12,
-            "{two} Pa"
-        );
-        assert!((d1 - 0.022_568).abs() < 1e-5, "{d1} m");
-        assert!((d2 - 0.015_958).abs() < 1e-5, "{d2} m");
     }
 
     #[test]
@@ -384,52 +390,12 @@ mod tests {
         let cyl = (3e5, 1200.0);
         let port = (1e5, 900.0);
         let x: Vec<f64> = (0..n)
-            .map(|_| j.step(cyl, port, 4e-4, a_pipe, 1, dt))
+            .map(|_| j.step(cyl, port, 4e-4, a_pipe, dt))
             .collect();
         let rms = (x.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt();
         assert!((rms / 437.5 - 1.0).abs() < 0.1, "{rms} Pa");
         // and nothing while the valve is shut
-        assert!((0..1000).all(|_| j.step(cyl, port, 0.0, a_pipe, 1, dt) == 0.0));
-    }
-
-    #[test]
-    fn a_tail_jets_spectrum_is_tams_fine_scale_one() {
-        // the tail jet's noise through Tam, Golebiowski & Seiner's G (eq. 6), as the valve jets':
-        // its spectral density 2.25 dB down at 3·f_F and 11.8 dB at 10·f_F (f_F = 0.2·v/d =
-        // 0.2·100/0.05 = 400 Hz), where a band-pass of Q 0.7 falls 6.5 and 16.9 dB
-        // — and at twice the speed the same shape an octave up (f_F = 800 Hz)
-        let fs = 48_000.0;
-        let dt = 1.0 / fs;
-        for v in [100.0, 200.0] {
-            let f_f = 0.2 * v / 0.05;
-            let mut j = JetNoise::new(11);
-            let x: Vec<f64> = (0..(8.0 * fs) as usize)
-                .map(|_| j.step(v, 0.05, 1.2, 1.0, dt))
-                .collect();
-            // a constant-Q band (RBJ band-pass, Q 4) round f: its power over its bandwidth ∝ f
-            let density = |f: f64| {
-                let w0 = 2.0 * PI * f * dt;
-                let alpha = w0.sin() / 8.0;
-                let (a0, a1, a2) = (1.0 + alpha, -2.0 * w0.cos(), 1.0 - alpha);
-                let (mut x1, mut x2, mut y1, mut y2, mut acc) = (0.0, 0.0, 0.0, 0.0, 0.0);
-                for (i, &v) in x.iter().enumerate() {
-                    let y = (alpha * v - alpha * x2 - a1 * y1 - a2 * y2) / a0;
-                    (x2, x1, y2, y1) = (x1, v, y1, y);
-                    if i > 4800 {
-                        acc += y * y;
-                    }
-                }
-                10.0 * (acc / f).log10()
-            };
-            let peak = density(f_f);
-            for (k, db) in [(3.0, -2.25), (10.0, -11.8)] {
-                let got = density(k * f_f) - peak;
-                assert!(
-                    (got - db).abs() < 2.0,
-                    "{v} m/s, {k}·f_F: {got:.2} dB, eq. 6 {db}"
-                );
-            }
-        }
+        assert!((0..1000).all(|_| j.step(cyl, port, 0.0, a_pipe, dt) == 0.0));
     }
 
     #[test]
@@ -561,6 +527,23 @@ mod tests {
             118.120,
             epsilon = 0.01
         );
+    }
+
+    #[test]
+    fn the_band_peaks_at_its_strouhal_frequency_two_octaves_wide() {
+        // fc = 400 Hz ≪ fs = 192 kHz, so the analog band-pass H = (jω/Qω₀)/(1 − ω²/ω₀² + jω/Qω₀):
+        // 1 at ω₀, and an octave either side (2/0.7)/√((1 − 4)² + (2/0.7)²) = 0.6897
+        let dt = 1.0 / 192_000.0;
+        let gain = |f: f64| {
+            let mut j = JetNoise::new(1);
+            let y: Vec<f64> = (0..192_000)
+                .map(|n| j.band((2.0 * PI * f * n as f64 * dt).sin(), 400.0, dt))
+                .collect();
+            y[96_000..].iter().fold(0.0f64, |m, v| m.max(v.abs()))
+        };
+        assert_relative_eq!(gain(400.0), 1.0, max_relative = 2e-3);
+        assert_relative_eq!(gain(800.0), 0.6897, max_relative = 2e-3);
+        assert_relative_eq!(gain(200.0), 0.6897, max_relative = 2e-3);
     }
 
     #[test]

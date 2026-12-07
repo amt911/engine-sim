@@ -3576,13 +3576,6 @@ impl Engine {
                         .map(|k| crate::jet_noise::ValveJet::new(base.wrapping_add(101 + k as u64)))
                         .collect();
                 }
-                // a pair of exhaust valves is two jets ([`crate::jet_noise::valve_jet_level`]);
-                // a rotor's port is one
-                let valves = if g.rotor.is_some() {
-                    1
-                } else {
-                    self.def.exhaust_valve.count
-                };
                 let c = crate::exhaust::C_PRIMARY;
                 match &self.fv {
                     None => {
@@ -3593,13 +3586,13 @@ impl Engine {
                             ATM_PA,
                         );
                         let port = (p_port, port_t);
-                        let p = self.valve_jets[i].step(cyl_state, port, a_ex, a_pipe, valves, dt);
+                        let p = self.valve_jets[i].step(cyl_state, port, a_ex, a_pipe, dt);
                         self.flows[i] += jet_level * p * a_pipe / c;
                     }
                     Some(fv) => {
                         // the port is the first FV cell's gas
                         let port = fv.port_state(i);
-                        let p = self.valve_jets[i].step(cyl_state, port, a_ex, a_pipe, valves, dt);
+                        let p = self.valve_jets[i].step(cyl_state, port, a_ex, a_pipe, dt);
                         self.jet_flows[i] = jet_level * p * a_pipe / c;
                     }
                 }
