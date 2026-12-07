@@ -337,6 +337,9 @@ pub struct Pipe {
     chain: Option<Box<[Vec<Stage>; 2]>>,
     /// A silencer's transmission on each direction's waves as they enter (forward, backward).
     filter: Option<Box<[crate::silencer2d::Cascade; 2]>>,
+    /// The slice of a catalyst's monolith this pipe stands for, whose walls trade heat with its
+    /// gas ([`Pipe::with_monolith`]); none for a plain pipe.
+    monolith: Option<crate::pipe_heat::Monolith>,
 }
 
 /// A segment of a [`Pipe::steepening`] pipe: its share of the walls' loss, then its line.
@@ -481,7 +484,18 @@ impl Pipe {
             walls: None,
             chain: None,
             filter: None,
+            monolith: None,
         }
+    }
+    /// The pipe carries the waves of a slice of a catalyst's `monolith`: its gas trades heat
+    /// with the channel walls, not with a pipe's ([`crate::pipe_heat::PipeHeat::monolith`]).
+    pub fn with_monolith(mut self, monolith: crate::pipe_heat::Monolith) -> Self {
+        self.monolith = Some(monolith);
+        self
+    }
+    /// The monolith slice it stands for ([`Pipe::with_monolith`]).
+    pub fn monolith(&self) -> Option<crate::pipe_heat::Monolith> {
+        self.monolith
     }
     /// The waves crossing this pipe, either way, pass `transmission` (a silencer's, as
     /// [`crate::silencer2d::Silencer::transmission_eq`]).
@@ -1288,16 +1302,69 @@ pub fn lossy_junction(
     z: f64,
     outgoing: &mut [f64],
 ) -> f64 {
+    junction_through(areas, incoming, losses, |_| (0.0, 0.0), z, outgoing)
+}
+
+/// The gas plug in a hole a junction's branch passes through, besides its quadratic loss: a
+/// linear `resistance`, Pa·s/m, and an `inertance`, Pa·s²/m, on the branch's velocity u (Δp =
+/// R·u + M·du/dt), and the `velocity` it carried last step. A short hole's gas moves as one mass
+/// (Munjal, *Acoustics of Ducts and Mufflers*, 2nd ed., §2.5, eq. 2.49); with the quadratic loss
+/// it is the orifice whose resistance grows with the wave's own velocity at high amplitude
+/// (Ingard & Ising, *JASA* 42, 1967; Munjal §3.9).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Plug {
+    pub resistance: f64,
+    pub inertance: f64,
+    pub velocity: f64,
+}
+
+/// [`lossy_junction`] whose branches also pass the gas plugs `plugs` (one per branch, a
+/// [`Plug::default`] for none), stepped implicitly over `dt` (backward Euler: a plug's
+/// M·(u − u₀)/dt joins z, so the solve keeps its monotone form). Updates each plug's velocity.
+pub fn plugged_junction(
+    areas: &[f64],
+    incoming: &[f64],
+    losses: &[(f64, f64)],
+    plugs: &mut [Plug],
+    dt: f64,
+    z: f64,
+    outgoing: &mut [f64],
+) -> f64 {
+    let lin = |i: usize| {
+        let p: &Plug = &plugs[i];
+        let m = p.inertance / dt;
+        (p.resistance + m, m * p.velocity)
+    };
+    let pj = junction_through(areas, incoming, losses, lin, z, outgoing);
+    // each branch's velocity, from what it sent back: outgoing = incoming − z·u
+    for ((p, a), o) in plugs.iter_mut().zip(incoming).zip(outgoing.iter()) {
+        p.velocity = (a - o) / z;
+    }
+    pj
+}
+
+/// The junction solve of [`lossy_junction`] with each branch's extra series impedance `lin(i)` =
+/// (added to z, added to the drive).
+fn junction_through(
+    areas: &[f64],
+    incoming: &[f64],
+    losses: &[(f64, f64)],
+    lin: impl Fn(usize) -> (f64, f64),
+    z: f64,
+    outgoing: &mut [f64],
+) -> f64 {
     // the velocity into the junction of branch i when its pressure is p_J (and its slope)
     let velocity = |i: usize, pj: f64| -> (f64, f64) {
-        let r = 2.0 * incoming[i] - pj;
+        let (dz, dr) = lin(i);
+        let r = 2.0 * incoming[i] - pj + dr;
+        let zz = z + dz;
         let s = if r >= 0.0 { losses[i].0 } else { losses[i].1 };
         if s <= 0.0 {
-            return (r / z, -1.0 / z);
+            return (r / zz, -1.0 / zz);
         }
         // s·u|u| + z·u = r, the root with the sign of r
-        let root = (z * z + 4.0 * s * r.abs()).sqrt();
-        let u = r.signum() * (root - z) / (2.0 * s);
+        let root = (zz * zz + 4.0 * s * r.abs()).sqrt();
+        let u = r.signum() * (root - zz) / (2.0 * s);
         (u, -1.0 / root)
     };
     let total: f64 = areas.iter().sum();
@@ -1466,6 +1533,50 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_gas_plug_passes_a_low_tone_and_holds_back_a_high_one() {
+        // A hole's gas moving as one mass between two pipes of ρc z = 400 Pa·s/m: a series
+        // impedance R + jωM (Munjal, *Acoustics of Ducts and Mufflers*, 2nd ed., eq. 2.49). A wave
+        // A arriving, nothing coming back from the far pipe: p = A + B, u = (A − B)/z = C/z,
+        // A + B − C = (R + jωM)·C/z, so C/A = 2z/(2z + R + jωM). By hand, R = 100 Pa·s/m and
+        // M = 0.063662 Pa·s²/m: |C/A| = 800/|900 + 100j| = 0.88345 at 250 Hz and
+        // 800/|900 + 1600j| = 0.43579 at 4 kHz. The plug's step is implicit (backward Euler),
+        // which adds ωM·ωdt/2 of resistance: −2.8 % at 4 kHz and 192 kHz
+        let dt = 1.0 / 192_000.0;
+        let passed = |f: f64| {
+            let mut plugs = [
+                Plug::default(),
+                Plug {
+                    resistance: 100.0,
+                    inertance: 0.063_662,
+                    velocity: 0.0,
+                },
+            ];
+            let w = std::f64::consts::TAU * f * dt;
+            let mut out = [0.0; 2];
+            let mut peak = 0.0f64;
+            for k in 0..(0.05 / dt) as usize {
+                let a = (w * k as f64).sin();
+                plugged_junction(
+                    &[1.0, 1.0],
+                    &[a, 0.0],
+                    &[(0.0, 0.0); 2],
+                    &mut plugs,
+                    dt,
+                    400.0,
+                    &mut out,
+                );
+                if k as f64 * dt > 0.03 {
+                    peak = peak.max(out[1].abs());
+                }
+            }
+            peak
+        };
+        let (low, high) = (passed(250.0), passed(4000.0));
+        assert!((low / 0.88345 - 1.0).abs() < 0.01, "250 Hz passes {low}");
+        assert!((high / 0.43579 - 1.0).abs() < 0.04, "4 kHz passes {high}");
+    }
 
     #[test]
     fn a_junction_loses_pressure_as_flow_expands_or_contracts_through_it() {

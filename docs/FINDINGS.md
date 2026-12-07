@@ -2108,3 +2108,105 @@ muffler. Comparing two mufflers that way showed the LFA's taking 4.9 dB at H1 in
 held renders (every synthesized source and the intake off) shows 26 dB, and 26–31 at H2–H5, against the
 patent's ≈ 5–11 (FACTS). **Why it isn't obvious:** on an unmerged exhaust the same call is the tails'
 flow, and the probe's name says "exit". Measure a muffler's in-situ loss at the ear of a render.
+
+**The exhaust walls settled on the ports' 300 K placeholder, and kept it (2026-12-04).** `PipeHeat`
+settles its wall at "the first operating point's steady state" on its first step, so a render does
+not start with cold pipes. The engine handed `cyl_port_k` from its first step, before any cycle's
+outflow mean existed, as `AMBIENT_K`: every wall settled at ≈ 300 K and, with time constants of tens
+of seconds, stayed there for the whole render (a V8's primaries at 310 K at full load). Thin-walled
+pipes hid it (low NTU: the gas barely felt the wall); a catalyst's monolith, whose gas leaves at the
+walls' temperature, turned the tails to 307 K. The engine now hands the ports' temperatures only
+after their cycle means have run three cycles, and no wall moves before. **Why it isn't obvious:**
+the doc comment says the opposite, the tail temperatures at full load looked plausible (877 K), and
+only a wall readout (not a gas one) shows it.
+
+**The flat-plane V8's lift-off burst is in the exhaust's own waves after the fuel cut (2026-12-04).**
+Measured on the drive scene with one change at a time (physgate burst; build `3f815e4` +3.8 dB(A)).
+These do not move it: the intake mouth off (+3.7), the block and mechanical sources off (+4.0), every
+synthesized source off one at a time on the LFA's lifts (±1 dB), the cam phasers held at their
+full-load angles (+3.4…+4.5), and the bypass valves shut throughout (+2.2, but the pull is quieter too).
+These do move it: path steepening off (+1.8; the 4–12 kHz part of the burst is the steepened
+fronts), and the exhaust valve's reverse discharge coefficient at 0.5 of the forward one instead of
+the estimated 0.75 (+2.2). In the burst cycle the cylinder (0.33 bar at EVO) draws the port's gas
+back, and the cylinder's own suction returns from the collector as a compression. The port then
+stands at 1.9 bar through the exhaust stroke (1.0–1.4 at full load) and the cylinder pumps out
+against it to 3.1 bar: the primaries' tuning turns over. On the real car (`_csD0EgiWoQ`,
+`X0yiRilcKME`), lifts after a steady 1 s hold give −1.2…+1.5 dB by the same window. So the gate's
+premise holds. The tip-out ramp in neutral that passed it on `f386c23` (+0.8) is wrong for neutral:
+it carries a blip 0.29 s on, to 7600 rpm, and the flat V8's idle is still 74 % high 2.3 s later
+(`after_a_blip_the_idle_settles_instead_of_hunting`).
+
+**Where the flat-plane V8's lift-off burst is made (2026-12-06, probe on branch 0 at 384 kHz).**
+Through the lift, the port's pressure swing falls (42 → 34 kPa rms) and each primary's far end
+holds (≈ 9 kPa). The collector's outlet rises +1.7 dB (11.5 → 14.1 kPa) with +1.2 dB of its first
+difference, and the wave it sends into the designed path gains +2.3 dB of first difference. The
+path's steepening turns that into the +10 dB at 4–12 kHz. The collectors' mixing of the
+transitional cycles lifts the amplitude a little, and the steepened lines amplify it. Two
+things that are not it: (1) the walk's per-cycle gas temperature. On the limiter, the whole path's
+sound speed jumps 428 ↔ 616 m/s from one cycle to the next, because each walk hands the latest
+cycle's port temperature (cold on a cut cycle) to every pipe at once, with no transport. Lagging
+the path's sound speed by 0.2 s changes the burst only from +4.8 to +4.5, and 10 ms from +4.8 to
++5.2 (same result on 2026-12-04: +5.8). Still a modelling flaw worth fixing: the gas of one cycle
+is a slug that travels the path. (2) The limiter's own events: the first firing after each
+limiter cut sends ×2.5 the collector's usual rms (every ~0.11 s), and those are in the pull window
+the burst is measured against. Cam phaser rate: Moriya et al. (SAE 960579, Fig. 13) measure VVT-i
+at 70–145 °CA/s (1000–2000 rpm, 100 °C oil), but the ECU limits the target's rate to 25–40 °/s
+(US 7,467,611); the 300 °/s that took 2.2 dB off has no source.
+
+**A shut bypass valve's clearance passed the highs whole, and made more of them (2026-12-06).**
+The flat-plane V8's steady overrun kept its 4–12 kHz only 7–12 dB under the pull with the exhaust
+alone (intake, block, mechanical and flow sources off change nothing there), while its mids fell
+14–18 dB. The real 458 (`_csD0EgiWoQ`, 0.7–1.5 s after three lifts) drops 4–12 kHz by 21–29 dB.
+Ablations with the exhaust alone: valve sealed (no clearance) −40…−44 dB, valve held open −23…−28
+dB, shut with its 0.5 mm clearance −7…−12 dB. So the gap passed more treble than the fully open
+valve. Cause: the valve was a quasi-steady loss s·u|u| on the wave's velocity, with no gas in the
+gap. A faint wave sees a resistance of ρK|u|, close to zero, so the highs crossed the shut valve
+whole, and the √Δp law distorted the low-frequency swing at each zero crossing. Fix: the gap's gas
+moves as one plug, an inertance ρ·l·(1/x − 1) with l = t + 0.75·2w (Munjal eqs. 2.49, 3.129),
+plus plane Poiseuille drag through the gap (`waveguide::Plug`, `plugged_junction`,
+`exhaust::valve_plug`). Exhaust alone, overrun treble now −14…−22 dB; whole scene −16…−23 (was
+−10…−17). The lift-off burst is unchanged (+4.8): it peaks in the first 0.2 s, before the valve
+has moved. The remaining gap to the sealed valve is the clearance itself (0.5 mm, an ESTIMATE).
+The LFA's perforated baffle (3 % open) had the same quadratic loss without a plug; its holes now
+carry theirs too (`exhaust::baffle_plug`: t + 0.75·d, 6e-3·ρc/σ, Sullivan & Crocker via Munjal eq.
+3.129; holes 3.5 mm in a 1/16 in plate, an ESTIMATE). LFA gates: blind2 loses its hnr fail at bin 2
+and its echo fail (hnr median 10.6 → 10.4), ear peak 14.6 → 14.3; low-mid wind −24.0 → −23.4 dB
+(spectral bound −21.1 passes; regress vs sep1 flags +1.2).
+
+**The real 458 keeps firing about 0.5 s after a lift; the sim cuts the fuel at once (2026-12-06).**
+Tracked on `_csD0EgiWoQ` (79.85 s, 103.25 s): from 9000 rpm the engine falls to about 6400 rpm in
+0.3 s (free deceleration, about 8000 rpm/s), holds 6300–6500 rpm for 0.4–0.6 s while the sound
+holds its plateau, then drops about 10 dB. Holding speed takes positive torque, so the injection
+is still on. ECUs delay the overrun fuel cut-off after the throttle closes, against the jolt of a
+sudden torque drop: Nissan US 4395984 (0.1–0.5 s or 2–10 revolutions, lower gears), Fuji US
+4870933 (0.5–1.0 s, any gear, with a dashpot on the idle air valve), Honda US 6907871 (≈0.5 s,
+spark retarded progressively over the delay). Our `fuel_cutoffs` cuts on the pedal at once.
+Experiment (patch `target/scratch-refs/rot/burst/dfco-delay-experiment.patch`, env-driven):
+- 0.5 s delay alone: flat V8 burst +4.8 → −0.3 in one render, but the idle loop wound the bypass
+  shut while the engine still fired at 5000 rpm, and the flat V8 stalled after a blip.
+- Holding the idle loop through the delay (the ECU is in overrun, not idle) fixes the stall, but
+  the K20A then reaches its idle about 0.5 s later, so `after_a_blip_the_idle_settles_instead_of_hunting`
+  sees its 1020 rpm catch (28 %) inside its window, which starts 2 s after the release.
+- Gates with delay and hold (suffix `dfcod5`): the flat V8 burst is +3.1, the crossplane goes from
+  +0.9 to +2.0 (FAIL), and the LFA ear peak drops from 14.3 to 10.8. With the engine on the limiter,
+  the hard cut keeps cycling through the delay, and its first firing after each cut lands in the
+  burst window.
+- Spark held fully retarded (40°) through the delay, as a torque-structured ECU would with zero
+  torque asked: flat V8 +0.4 (pass), crossplane +2.1 (its first 0.1 s, the charges in flight
+  burning late and hot). With Honda's progressive ramp: flat V8 +2.6, crossplane +1.3.
+Every variant rests on ECU calibrations with no source for these cars (delay, retard profile),
+and the idle test's window is the user's to move.
+Implemented on 2026-12-06 with the user's choice (0.5 s, spark retarded, the idle test's window from
+2.5 s): `EngineDef::overrun_fuel_cut_delay_s` (default `OVERRUN_FUEL_CUT_DELAY_S` = 0.5 s), the wait
+counted from the pedal's release (a start's flare, the pedal never pressed, is cut at once: counted
+from the cut-off speed instead, the Renesis stalled after its start flare), the spark held at
+`MAX_RETARD_DEG` and the idle loop held while it waits. Gates (suffix `dfco2`, against `plug2`):
+flat V8 burst +4.8 → +1.4, crossplane +0.9 → +2.5, 13B bridgeport (none) → +3.9; LFA ear peak 14.3
+→ 11.0, lift 11.8 → 11.3. The burst now sits in the first 0.1 s after the lift: the charges already
+drawn burn 40° late and hot. Against the pull's own loudest 0.1 s window instead of its mean (the
+hard limiter modulates the pull ±2 dB): flat V8 +1.0, crossplane +0.7, bridgeport +2.9. The window
+is fragile: the same code in two runs gave the flat V8 +0.4 and +1.4.
+Then (user's choice, same day) the spark retards progressively over `OVERRUN_RETARD_RAMP_S` = 0.1 s
+(Honda US 6907871; ESTIMATE of the ramp), so the charges drawn before the lift burn near their best
+spark. Gates (suffix `dfco3`): lift-off burst flat V8 +0.5, crossplane −1.4, 13B bridgeport −0.6,
+all passing; LFA ear peak 10.3. Every other red is the branch's earlier one.

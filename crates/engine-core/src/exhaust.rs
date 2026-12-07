@@ -2,7 +2,7 @@
 //! collectors (N-port junctions), each collector into its own tail pipe, which radiates.
 //! Spec: `docs/superpowers/specs/2026-10-21-exhaust-waveguides.md`.
 
-use crate::waveguide::{Duct, Node, OpenEnd, Pipe, Shunt, junction};
+use crate::waveguide::{Duct, Node, OpenEnd, Pipe, Plug, Shunt, junction};
 use serde::{Deserialize, Serialize};
 
 /// Speeds of sound along the system: gas cools from the port to the tail (≈ 900 → 600 K).
@@ -19,8 +19,12 @@ pub fn tail_impedance() -> f64 {
 
 /// Density of the tail-pipe gas, kg/m³ (see [`tail_impedance`]).
 pub(crate) fn tail_reference_density() -> f64 {
-    let t = C_TAIL * C_TAIL / (crate::gas::GAMMA * crate::gas::R_AIR);
-    crate::units::ATM_PA / (crate::gas::R_AIR * t)
+    crate::units::ATM_PA / (crate::gas::R_AIR * tail_temperature())
+}
+
+/// Temperature of the tail's gas whose speed of sound is [`C_TAIL`], K.
+fn tail_temperature() -> f64 {
+    C_TAIL * C_TAIL / (crate::gas::GAMMA * crate::gas::R_AIR)
 }
 
 /// Amplitude loss per metre (wall friction and heat transfer), frequency-independent. Kirchhoff's
@@ -141,6 +145,12 @@ pub struct ExhaustDef {
     /// cooled along the system by its walls, which warm and cool over seconds
     /// ([`crate::pipe_heat`]). Off: the fixed speeds [`C_PRIMARY`], [`C_COLLECTOR`], [`C_TAIL`].
     pub gas_temperature: bool,
+    /// With [`ExhaustDef::gas_temperature`], the finite-volume exhaust's designed paths (the
+    /// linear pipes after its collectors) take their gas's temperature too, as the waveguide's
+    /// pipes do; off, they keep [`C_TAIL`]. Its own switch: an engine fitted to real recordings
+    /// with them at `C_TAIL` (the LFA on Ultra, 2026-10-31) keeps that fit until refitted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fv_paths_gas_temperature: bool,
 }
 
 /// Where the collectors' paths meet: each path ends in a junction with this shared duct, which
@@ -317,6 +327,17 @@ impl Valved {
             throttle: 0.0,
             travel_s: b.travel_s,
             leak: valve_leak_share(b.valve_clearance_m, exit_diameter(&b.open)),
+            bore: exit_diameter(&b.open),
+            plug: crate::waveguide::Plug::default(),
+            baffle_plug: {
+                let (resistance, inertance) =
+                    baffle_plug(b.baffle_open_area, tail_reference_density(), C_TAIL);
+                crate::waveguide::Plug {
+                    resistance,
+                    inertance,
+                    velocity: 0.0,
+                }
+            },
             x: 0.0,
             shell: Shell::new(
                 b.shell_thickness_m,
@@ -357,7 +378,7 @@ impl Valved {
     }
 
     /// Every pipe of the silencer's paths, tips and outlets.
-    fn for_each_pipe(&mut self, f: &mut impl FnMut(&mut Pipe)) {
+    pub(crate) fn for_each_pipe(&mut self, f: &mut impl FnMut(&mut Pipe)) {
         for d in [&mut self.closed, &mut self.open, &mut self.tips] {
             d.pipes_mut().iter_mut().for_each(&mut *f);
         }
@@ -368,16 +389,22 @@ impl Valved {
 
     /// The gas at `t` K and `m` kg/s through the paths (split as [`Self::set_mean_flow`]), then
     /// the tips and the outlets.
-    fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) {
+    /// Returns the temperature of the gas the outlets let out together, K.
+    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) -> f64 {
         let (mo, mc) = (m * self.x, m * (1.0 - self.x));
         let to = heat.duct(&mut self.open, t, mo);
         let tc = heat.duct(&mut self.closed, t, mc);
         let t = heat.duct(&mut self.tips, mixed([(to, mo), (tc, mc)].into_iter()), m);
-        // the tips share the flow evenly (an estimate: they are about alike)
-        let mt = m / self.outlets.len().max(1) as f64;
-        for (d, _) in &mut self.outlets {
-            heat.duct(d, t, mt);
+        if self.outlets.is_empty() {
+            return t;
         }
+        // the tips share the flow evenly (an estimate: they are about alike)
+        let mt = m / self.outlets.len() as f64;
+        let mut sum = 0.0;
+        for (d, _) in &mut self.outlets {
+            sum += heat.duct(d, t, mt);
+        }
+        sum / self.outlets.len() as f64
     }
 
     /// The tips' far end splits into the outlets, each radiating from its own end: returns
@@ -441,17 +468,25 @@ impl Valved {
         let mut split = [0.0; 3];
         let (to_open, to_tips_from_open);
         if shut {
-            crate::waveguide::lossy_junction(
+            let mut plugs = [Plug::default(), self.baffle_plug];
+            crate::waveguide::plugged_junction(
                 &[duct_area, self.closed.end_areas().0],
                 &[arriving, self.closed.at_near()],
                 &[(0.0, 0.0), (baffle, baffle)],
+                &mut plugs,
+                dt,
                 z,
                 &mut split[..2],
             );
+            self.baffle_plug = plugs[1];
             to_open = open_near; // the shut valve reflects as a wall
+            self.plug.velocity = 0.0;
         } else {
             let loss = valve_loss(opening, rho);
-            crate::waveguide::lossy_junction(
+            (self.plug.resistance, self.plug.inertance) =
+                valve_plug(opening, self.bore, rho, gas_viscosity(tail_temperature()));
+            let mut plugs = [Plug::default(), self.baffle_plug, self.plug];
+            crate::waveguide::plugged_junction(
                 &[
                     duct_area,
                     self.closed.end_areas().0,
@@ -459,9 +494,12 @@ impl Valved {
                 ],
                 &[arriving, self.closed.at_near(), open_near],
                 &[(0.0, 0.0), (baffle, baffle), (loss, loss)],
+                &mut plugs,
+                dt,
                 z,
                 &mut split,
             );
+            (self.baffle_plug, self.plug) = (plugs[1], plugs[2]);
             to_open = split[2];
         }
         // meet: the closed path, the open path (a wall while shut) and the tips
@@ -510,6 +548,51 @@ impl Valved {
 
 /// Contraction coefficient of the bypass valve's jet (sharp-edged orifice).
 const VALVE_CONTRACTION: f64 = 0.61;
+
+/// Thickness of a bypass valve's disc, m: the length of the gas plug in the gap round it.
+/// ESTIMATE: a stainless exhaust flap is a 1.5–3 mm plate.
+const VALVE_DISC_THICKNESS_M: f64 = 0.002;
+
+/// The gas plug in a butterfly valve open by `x` of its pipe's area (bore `bore_m`), in gas of
+/// density `rho` and viscosity `mu`: (resistance, Pa·s/m, inertance, Pa·s²/m) on the pipe's
+/// velocity ([`crate::waveguide::Plug`]). The opening is a ring round the disc, w = x·D/4 wide
+/// (shut, the clearance itself: x = 4c/D, [`valve_leak_share`]); its gas, a plug the disc's
+/// thickness t plus a hole's end corrections long, l = t + 0.75·2w (hydraulic diameter 2w;
+/// Sullivan & Crocker, via Munjal, *Acoustics of Ducts and Mufflers*, 2nd ed., eq. 3.129),
+/// moves 1/x times faster than the pipe's: M = ρ·l·(1/x − 1), none past the pipe's own gas
+/// when open. Through a narrow gap the walls drag it: plane Poiseuille, 12μt/w² on the gap's
+/// velocity (White, *Fluid Mechanics*, §6.6), R = 12μt/(w²·x). Poiseuille is the steady
+/// profile: above ~400 Hz the Stokes layer is thinner than a 0.5 mm gap and the drag grows as
+/// √f, but there the plug's inertance holds the wave back far more.
+fn valve_plug(x: f64, bore_m: f64, rho: f64, mu: f64) -> (f64, f64) {
+    let x = x.min(1.0);
+    let w = x * bore_m / 4.0;
+    let t = VALVE_DISC_THICKNESS_M;
+    let inertance = rho * (t + 0.75 * 2.0 * w) * (1.0 / x - 1.0);
+    let resistance = 12.0 * mu * t / (w * w * x);
+    (resistance, inertance)
+}
+
+/// Holes of a perforated baffle, m: their diameter and the plate's thickness. ESTIMATE: the
+/// defaults of Rao & Munjal's perforate measurements (Munjal, *Acoustics of Ducts and Mufflers*,
+/// 2nd ed., §3.9), 3.5 mm holes in a 1/16 in plate; the LFA's patent says only "small holes"
+/// (JP 2008-169751 A, 小孔 20A).
+const BAFFLE_HOLE_M: f64 = 0.0035;
+const BAFFLE_PLATE_M: f64 = 0.0015875;
+
+/// The gas plugs in a perforated baffle of `open_area` (its holes' share of the pipe), in gas of
+/// density `rho` and sound speed `c`: (resistance, Pa·s/m, inertance, Pa·s²/m) on the pipe's
+/// velocity ([`crate::waveguide::Plug`]). Each hole's gas moves as one mass t + 0.75·d long,
+/// 1/σ times faster than the pipe's (none past the pipe's own: (1/σ − 1)), against the
+/// perforate's resistance 6e-3·ρc/σ (Sullivan & Crocker, stationary medium, via Munjal eq.
+/// 3.129). None without a baffle (σ ≥ 1).
+fn baffle_plug(open_area: f64, rho: f64, c: f64) -> (f64, f64) {
+    if open_area >= 1.0 {
+        return (0.0, 0.0);
+    }
+    let inertance = rho * (BAFFLE_PLATE_M + 0.75 * BAFFLE_HOLE_M) * (1.0 / open_area - 1.0);
+    (6e-3 * rho * c / open_area, inertance)
+}
 
 /// Pressure-loss factor s (Δp = s·u|u|) of a valve open by `x` of its pipe's area, in gas of
 /// density `rho`; infinite when shut.
@@ -885,8 +968,15 @@ pub(crate) fn catalyst_brick(
         dt,
     );
     let shunt = ShuntNet::new(&scaled(&thermal, length_m / (n - 1) as f64), rho_c, dt);
+    // each half pipe a slice of the monolith: its gas trades heat with the channel walls
+    let slice = crate::pipe_heat::Monolith {
+        face_diameter_m: diameter_m,
+        length_m: 0.5 * section,
+        pitch_m: pitch,
+        wall_m,
+    };
     let pipes = (0..2 * n)
-        .map(|_| Pipe::new(0.5 * section, d_open, gas.c, dt, 0.0))
+        .map(|_| Pipe::new(0.5 * section, d_open, gas.c, dt, 0.0).with_monolith(slice))
         .collect();
     let nodes = (0..2 * n - 1)
         .map(|k| {
@@ -938,6 +1028,7 @@ impl Default for ExhaustDef {
             branch_bypass: None,
             steepening: true,
             gas_temperature: false,
+            fv_paths_gas_temperature: false,
         }
     }
 }
@@ -1781,7 +1872,7 @@ impl DuctFlow {
 /// The pipes' walls and their gas ([`crate::pipe_heat`]): one state per pipe, in the order
 /// [`ExhaustNet::update_gas`] walks them (the gas's), made on its first walk.
 #[derive(Debug, Clone, Default)]
-struct Heat {
+pub(crate) struct Heat {
     walls: Vec<crate::pipe_heat::PipeHeat>,
     /// Each cylinder's port outflow temperature, K ([`ExhaustNet::set_port_temperature`]).
     port_k: Vec<f64>,
@@ -1797,17 +1888,84 @@ struct Heat {
 }
 
 impl Heat {
-    /// Gas at `t_in` K and `mass_flow` kg/s through `pipe`: its wall moves over the walk's
-    /// time, the pipe's waves take the gas's mean speed of sound. Returns the outlet temperature.
-    fn pass(&mut self, pipe: &mut Pipe, t_in: f64, mass_flow: f64) -> f64 {
+    /// One more physics step since the walls last moved.
+    pub(crate) fn tick(&mut self) {
+        self.steps += 1;
+    }
+
+    /// Starts a walk over the walls, in the gas's order: it covers the steps since the last, of
+    /// `dt` s each.
+    pub(crate) fn begin_walk(&mut self, dt: f64) {
+        self.elapsed = self.steps as f64 * dt;
+        self.steps = 0;
+        self.next = 0;
+    }
+
+    /// Each cylinder's port outflow temperature, K, as handed.
+    pub(crate) fn set_ports(&mut self, per_cylinder: &[f64]) {
+        self.port_k.clear();
+        self.port_k.extend_from_slice(per_cylinder);
+    }
+
+    /// Cylinder `i`'s port outflow temperature, K; before one is handed, the gas of the
+    /// primaries' fixed speed [`C_PRIMARY`].
+    pub(crate) fn port(&self, i: usize) -> f64 {
+        let fallback = C_PRIMARY * C_PRIMARY / (crate::gas::GAMMA * crate::gas::R_AIR);
+        self.port_k.get(i).copied().unwrap_or(fallback)
+    }
+
+    /// The walk's next wall, a pipe `length` m long of `diameter` m, with gas entering at
+    /// `t_in` K and `mass_flow` kg/s: (the gas's mean over the length, its outlet), K.
+    fn wall(&mut self, length: f64, diameter: f64, t_in: f64, mass_flow: f64) -> (f64, f64) {
+        self.wall_of(
+            || crate::pipe_heat::PipeHeat::new(length, diameter),
+            t_in,
+            mass_flow,
+        )
+    }
+
+    /// The walk's next wall, made by `make` on the first walk.
+    fn wall_of(
+        &mut self,
+        make: impl FnOnce() -> crate::pipe_heat::PipeHeat,
+        t_in: f64,
+        mass_flow: f64,
+    ) -> (f64, f64) {
+        // no wall moves, nor settles, before the ports' temperatures are handed: it would
+        // settle on the placeholder's, and keep it for minutes
+        if self.port_k.is_empty() {
+            return (t_in, t_in);
+        }
         if self.next == self.walls.len() {
-            let (length, diameter) = pipe.size();
-            self.walls
-                .push(crate::pipe_heat::PipeHeat::new(length, diameter));
+            self.walls.push(make());
         }
         let wall = &mut self.walls[self.next];
         self.next += 1;
-        let (mean, out) = wall.step(t_in, mass_flow, self.elapsed);
+        wall.step(t_in, mass_flow, self.elapsed)
+    }
+
+    /// Gas through a pipe that carries no linear waves (the finite-volume exhaust's primaries
+    /// and collectors, whose own cells trade heat with this wall): (its outlet, the wall), K;
+    /// the wall 0 (adiabatic) before the ports' temperatures are handed.
+    pub(crate) fn pass_bare(&mut self, size: (f64, f64), t_in: f64, mass_flow: f64) -> (f64, f64) {
+        let out = self.wall(size.0, size.1, t_in, mass_flow).1;
+        let wall = if self.port_k.is_empty() {
+            0.0
+        } else {
+            self.walls[self.next - 1].wall_k
+        };
+        (out, wall)
+    }
+
+    /// Gas at `t_in` K and `mass_flow` kg/s through `pipe`: its wall moves over the walk's
+    /// time, the pipe's waves take the gas's mean speed of sound. Returns the outlet temperature.
+    fn pass(&mut self, pipe: &mut Pipe, t_in: f64, mass_flow: f64) -> f64 {
+        let (length, diameter) = pipe.size();
+        let (mean, out) = match pipe.monolith() {
+            // a catalyst's slice: the gas trades heat with its channels' walls
+            Some(m) => self.wall_of(|| crate::pipe_heat::PipeHeat::monolith(m), t_in, mass_flow),
+            None => self.wall(length, diameter, t_in, mass_flow),
+        };
         // a path no gas runs through (a shut bypass) holds the gas of the chamber it opens
         // from, which the shell around it keeps warm (an estimate: the lumped wall alone would
         // cool it to the air)
@@ -1820,7 +1978,7 @@ impl Heat {
         out
     }
     /// A duct's pipes in turn; returns the outlet temperature.
-    fn duct(&mut self, duct: &mut Duct, t_in: f64, mass_flow: f64) -> f64 {
+    pub(crate) fn duct(&mut self, duct: &mut Duct, t_in: f64, mass_flow: f64) -> f64 {
         duct.pipes_mut()
             .iter_mut()
             .fold(t_in, |t, p| self.pass(p, t, mass_flow))
@@ -1829,7 +1987,7 @@ impl Heat {
 
 /// Mass-weighted mean temperature of gas streams (temperature K, mass flow kg/s): where they
 /// mix, enthalpy adds up at one c_p. With no flow, their plain mean.
-fn mixed(streams: impl Iterator<Item = (f64, f64)>) -> f64 {
+pub(crate) fn mixed(streams: impl Iterator<Item = (f64, f64)>) -> f64 {
     let (tm, m, t, n) = streams.fold(
         (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64),
         |(tm, m, t, n), (ti, mi)| (tm + ti * mi.abs(), m + mi.abs(), t + ti, n + 1.0),
@@ -1838,7 +1996,7 @@ fn mixed(streams: impl Iterator<Item = (f64, f64)>) -> f64 {
 }
 
 /// The slowest gas the pipes make room for: air at [`crate::pipe_heat::AMBIENT_K`].
-fn coldest_sound_speed() -> f64 {
+pub(crate) fn coldest_sound_speed() -> f64 {
     crate::pipe_heat::sound_speed(crate::pipe_heat::AMBIENT_K)
 }
 
@@ -1855,6 +2013,25 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// Every pipe of the shared duct, then of its bypass silencer.
+    pub(crate) fn for_each_pipe(&mut self, f: &mut impl FnMut(&mut Pipe)) {
+        self.duct.pipes_mut().iter_mut().for_each(&mut *f);
+        if let Some(v) = &mut self.valved {
+            v.for_each_pipe(f);
+        }
+    }
+
+    /// The branches' gas, mixed at `t` K and `m` kg/s in all, through the shared duct and its
+    /// bypass silencer ([`ExhaustDef::gas_temperature`]).
+    /// Returns the temperature of the gas its open end lets out, K.
+    pub(crate) fn heat(&mut self, heat: &mut Heat, t: f64, m: f64) -> f64 {
+        let t = heat.duct(&mut self.duct, t, m);
+        match &mut self.valved {
+            Some(v) => v.heat(heat, t, m),
+            None => t,
+        }
+    }
+
     /// The duct the branches' tails join and its open end, from [`ExhaustDef::merge`] (none
     /// without one), for `n_branches` tails.
     pub(crate) fn new(
@@ -1990,6 +2167,12 @@ pub(crate) struct Valved {
     travel_s: f64,
     /// [`Bypass::valve_clearance_m`].
     leak: f64,
+    /// Bore of the open path's entry, m, and the gas plug in the valve's opening
+    /// ([`valve_plug`]).
+    bore: f64,
+    plug: crate::waveguide::Plug,
+    /// The gas plugs in the baffle's holes ([`baffle_plug`]).
+    baffle_plug: crate::waveguide::Plug,
     /// Opening fraction, 0 shut … 1 open.
     x: f64,
     /// [`Bypass::shell_thickness_m`]: the inlet chamber's wall.
@@ -2269,10 +2452,7 @@ impl ExhaustNet {
             }
         }
         if let Some(sh) = &mut self.shared {
-            sh.duct.pipes_mut().iter_mut().for_each(&mut f);
-            if let Some(v) = &mut sh.valved {
-                v.for_each_pipe(&mut f);
-            }
+            sh.for_each_pipe(&mut f);
         }
         if let Some(x) = &mut self.crossover {
             f(&mut x.tube);
@@ -2296,8 +2476,7 @@ impl ExhaustNet {
     /// ([`ExhaustDef::gas_temperature`]; ignored without it).
     pub fn set_port_temperature(&mut self, per_cylinder: &[f64]) {
         if let Some(h) = &mut self.heat {
-            h.port_k.clear();
-            h.port_k.extend_from_slice(per_cylinder);
+            h.set_ports(per_cylinder);
         }
     }
 
@@ -2307,19 +2486,15 @@ impl ExhaustNet {
         let Some(heat) = &mut self.heat else {
             return;
         };
-        heat.elapsed = heat.steps as f64 * self.dt;
-        heat.steps = 0;
-        heat.next = 0;
+        heat.begin_walk(self.dt);
         let (per_cyl, per_branch) = (&self.mean_flows.0, &self.mean_flows.1);
         let flow = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(0.0);
-        // before the engine hands a port temperature: the primaries' fixed speed's gas
-        let fallback = C_PRIMARY * C_PRIMARY / (crate::gas::GAMMA * crate::gas::R_AIR);
         let mut outs = std::mem::take(&mut heat.outs);
         let mut tails = std::mem::take(&mut heat.tails);
         outs.clear();
         tails.clear();
         for (i, p) in self.primaries.iter_mut().enumerate() {
-            let t = heat.port_k.get(i).copied().unwrap_or(fallback);
+            let t = heat.port(i);
             outs.push(heat.pass(p, t, flow(per_cyl, i)));
         }
         for (bi, b) in self.branches.iter_mut().enumerate() {
@@ -2334,10 +2509,7 @@ impl ExhaustNet {
         }
         if let Some(sh) = &mut self.shared {
             let m: f64 = per_branch.iter().sum();
-            let t = heat.duct(&mut sh.duct, mixed(tails.iter().copied()), m);
-            if let Some(v) = &mut sh.valved {
-                v.heat(heat, t, m);
-            }
+            sh.heat(heat, mixed(tails.iter().copied()), m);
         }
         heat.outs = outs;
         heat.tails = tails;
@@ -2636,7 +2808,7 @@ impl ExhaustNet {
 
     pub fn step(&mut self, flows: &[f64]) -> f64 {
         if let Some(h) = &mut self.heat {
-            h.steps += 1;
+            h.tick();
         }
         let n = self.primaries.len();
         let Scratch {
@@ -3856,6 +4028,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_fv_paths_gas_temperature_round_trips_and_old_files_have_it_off() {
+        let old: ExhaustDef =
+            serde_yaml_ng::from_str("primary_length_m: 0.5\ngas_temperature: true\n").unwrap();
+        assert!(old.gas_temperature && !old.fv_paths_gas_temperature);
+        let d = ExhaustDef {
+            gas_temperature: true,
+            fv_paths_gas_temperature: true,
+            ..ExhaustDef::default()
+        };
+        let json: ExhaustDef = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        let yaml: ExhaustDef =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&d).unwrap()).unwrap();
+        assert_eq!((json, yaml), (d.clone(), d));
+        // off, it is not written: files without it stay as they were
+        assert!(
+            !serde_yaml_ng::to_string(&ExhaustDef::default())
+                .unwrap()
+                .contains("fv_paths_gas_temperature")
+        );
+    }
+
+    #[test]
     fn each_bank_lines_valve_opens_above_its_speed() {
         // the merged silencer's valve, on each bank's line: 0.3 s of travel, half open 0.15 s
         // after the engine passes 3000 rpm
@@ -3993,6 +4187,120 @@ pub(crate) mod tests {
         assert!(
             (early - 172.8).abs() < 4.0,
             "the leak arrives {early} steps early"
+        );
+    }
+
+    #[test]
+    fn a_butterflys_gas_plug_is_the_ring_round_its_disc() {
+        // The opening x of a bore D as a ring round the disc, w = x·D/4 wide (the clearance
+        // itself when shut: x = 4c/D), its plug t + 0.75·2w long (a hole's end corrections,
+        // Sullivan & Crocker via Munjal eq. 3.129). By hand, 0.5 mm round a 70 mm disc (x =
+        // 0.0285714) of 2 mm in gas of ρ 0.5, μ 3e-5: M = ρ·l·(1/x − 1) = 0.5·0.00275·34 =
+        // 0.04675 Pa·s²/m; plane Poiseuille through the gap (White, *Fluid Mechanics*, §6.6),
+        // R = 12μt/(w²·x) = 7.2e-7/7.142857e-9 = 100.8 Pa·s/m
+        let (r, m) = valve_plug(4.0 * 0.0005 / 0.07, 0.07, 0.5, 3e-5);
+        assert!((m - 0.04675).abs() < 1e-6, "inertance {m}");
+        assert!((r - 100.8).abs() < 1e-3, "resistance {r}");
+        // open, the disc stands edge-on: no plug past the pipe's own gas, the gap's wall far
+        let (r, m) = valve_plug(1.0, 0.07, 0.5, 3e-5);
+        assert_eq!(m, 0.0);
+        assert!(r < 0.01, "resistance {r}");
+    }
+
+    #[test]
+    fn a_perforated_baffles_holes_carry_their_gas() {
+        // Each hole's gas a plug t + 0.75·d long, 1/σ times faster than the pipe's, and the
+        // perforate's own resistance 6e-3·ρc/σ (Sullivan & Crocker, via Munjal, *Acoustics of
+        // Ducts and Mufflers*, 2nd ed., eq. 3.129), holes 3.5 mm in a 1/16 in plate. By hand,
+        // σ = 0.03 in gas of ρ 0.5, c 500: M = 0.5·(0.0015875 + 0.002625)·(1/0.03 − 1) =
+        // 0.068102 Pa·s²/m, R = 6e-3·250/0.03 = 50 Pa·s/m; no baffle (σ = 1), no plug
+        let (r, m) = baffle_plug(0.03, 0.5, 500.0);
+        assert!((m - 0.068_102).abs() < 1e-6, "inertance {m}");
+        assert!((r - 50.0).abs() < 1e-9, "resistance {r}");
+        assert_eq!(baffle_plug(1.0, 0.5, 500.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_baffles_holes_hold_back_the_highs() {
+        // The same plug in the holes of the closed path's baffle: with the valve sealed shut,
+        // what a 3 % baffle passes of what the bare path does falls with frequency (by hand,
+        // 2z/|2z + R + jωM| = 0.91 at 250 Hz, 0.16 at 8 kHz, z = 283 Pa·s/m). A quadratic loss
+        // alone passes a faint wave whole at both
+        let dt = 1.0 / 192_000.0;
+        let heard = |open_area: f64, f: f64| {
+            let mut d = valved_banks();
+            d.merge
+                .as_mut()
+                .unwrap()
+                .bypass
+                .as_mut()
+                .unwrap()
+                .baffle_open_area = open_area;
+            let mut net = ExhaustNet::new(&d, 2, dt);
+            net.set_engine_speed(1000.0);
+            for _ in 0..(0.4 / dt) as usize {
+                net.step(&[0.0, 0.0]);
+            }
+            let w = std::f64::consts::TAU * f * dt;
+            let out: Vec<f64> = (0..(0.05 / dt) as usize)
+                .map(|k| net.step(&[1e-4 * (w * k as f64).sin(), 0.0]))
+                .skip((0.02 / dt) as usize)
+                .collect();
+            (out.iter().map(|v| v * v).sum::<f64>() / out.len() as f64).sqrt()
+        };
+        let share = |f: f64| heard(0.03, f) / heard(1.0, f);
+        let (low, high) = (share(250.0), share(8000.0));
+        assert!(low > 0.5, "the baffle passes {low} of the low tone");
+        assert!(
+            high < 0.5 * low,
+            "the baffle passes {high} of the high tone, {low} of the low"
+        );
+    }
+
+    #[test]
+    fn a_shut_valves_gap_holds_back_the_highs() {
+        // The gap round a shut disc is a short hole: its gas moves as one plug, an inertance
+        // jωρl/S in the way of the waves (Munjal, *Acoustics of Ducts and Mufflers*, 2nd ed.,
+        // eq. 2.49), so it passes a low tone and holds back a high one. Its share of what the
+        // open valve passes, τ(f), falls with frequency: by hand, a 0.5 mm gap round a 70 mm disc
+        // of 2 mm (plug ρ·(t + 0.75·2w)/x = 0.053 Pa·s²/m, Poiseuille 104 Pa·s/m) between
+        // pipes of ρc 283 passes 2z/|2z + R + jωM| = 0.84 at 250 Hz and 0.19 at 8 kHz. A quadratic
+        // loss alone holds back nothing of a faint wave (its resistance is ρK|u|): τ = 1 at both
+        let dt = 1.0 / 192_000.0;
+        let heard = |clearance_m: f64, rpm: f64, f: f64| {
+            let mut d = valved_banks();
+            d.merge
+                .as_mut()
+                .unwrap()
+                .bypass
+                .as_mut()
+                .unwrap()
+                .valve_clearance_m = clearance_m;
+            let mut net = ExhaustNet::new(&d, 2, dt);
+            net.set_engine_speed(rpm);
+            for _ in 0..(0.4 / dt) as usize {
+                net.step(&[0.0, 0.0]);
+            }
+            let w = std::f64::consts::TAU * f * dt;
+            (0..(0.05 / dt) as usize)
+                .map(|k| net.step(&[1e-4 * (w * k as f64).sin(), 0.0]))
+                .skip((0.02 / dt) as usize)
+                .collect::<Vec<f64>>()
+        };
+        let share = |f: f64| {
+            let sealed = heard(0.0, 1000.0, f);
+            let gap = heard(0.0005, 1000.0, f);
+            let open = heard(0.0, 5000.0, f);
+            let rms = |a: &[f64], b: &[f64]| {
+                (a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
+            };
+            rms(&gap, &sealed) / rms(&open, &sealed)
+        };
+        let (low, high) = (share(250.0), share(8000.0));
+        assert!(low > 0.5, "the gap passes {low} of the low tone");
+        assert!(
+            high < 0.5 * low,
+            "the gap passes {high} of the high tone, {low} of the low"
         );
     }
 

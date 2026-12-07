@@ -19,10 +19,25 @@ pub struct ValveTiming {
     /// Crank degrees the valve stays open.
     pub duration_deg: f64,
     pub max_lift_m: f64,
+    /// Each valve's head diameter, m.
     pub diameter_m: f64,
+    /// Valves of this kind in each cylinder, alike and opened together by one cam: their
+    /// curtains and seats add. A four-valve head is two of each: one valve of the pair's seat
+    /// area (d·√2) keeps the seat but has √2 of one curtain where the pair has 2, so it passed
+    /// 0.71 of the pair's flow at every lift the curtain limits.
+    #[serde(default = "one_valve", skip_serializing_if = "is_one_valve")]
+    pub count: u32,
     /// A second lobe the valve rides while VTEC is engaged ([`Vtec`]); none: one lobe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub high: Option<CamLobe>,
+}
+
+fn one_valve() -> u32 {
+    1
+}
+
+fn is_one_valve(n: &u32) -> bool {
+    *n == 1
 }
 
 /// A cam lobe: where it starts opening its valve, for how long and how far.
@@ -128,6 +143,7 @@ impl ValveTiming {
             duration_deg: lobe.duration_deg,
             max_lift_m: lobe.max_lift_m,
             diameter_m: self.diameter_m,
+            count: self.count,
             high: self.high,
         }
     }
@@ -181,11 +197,12 @@ impl ValveTiming {
     /// abruptly there: a kink in every valve's flow, heard as a click per valve event.
     pub fn flow_area(&self, cycle_deg: f64) -> f64 {
         let pi = std::f64::consts::PI;
-        let curtain = pi * self.diameter_m * self.lift(cycle_deg);
+        let n_valves = f64::from(self.count.max(1));
+        let curtain = n_valves * pi * self.diameter_m * self.lift(cycle_deg);
         if curtain <= 0.0 {
             return 0.0;
         }
-        let port = 0.25 * pi * self.diameter_m * self.diameter_m;
+        let port = n_valves * 0.25 * pi * self.diameter_m * self.diameter_m;
         let n = AREA_BLEND;
         VALVE_CD * (curtain.powf(-n) + port.powf(-n)).powf(-1.0 / n)
     }
@@ -203,6 +220,7 @@ mod tests {
             duration_deg: 244.0,
             max_lift_m: 0.0088,
             diameter_m: 0.035,
+            count: 1,
             high: Some(CamLobe {
                 open_deg: 340.0,
                 duration_deg: 280.0,
@@ -221,6 +239,7 @@ mod tests {
             duration_deg: 240.0,
             max_lift_m: 0.010,
             diameter_m: 0.035,
+            count: 1,
             high: None,
         };
         assert_relative_eq!(v.max_flow_area(), 6.3884e-4, max_relative = 1e-4);
@@ -244,6 +263,7 @@ mod tests {
             duration_deg: 200.0,
             max_lift_m: 0.01,
             diameter_m: 0.04,
+            count: 1,
             high: None,
         };
         let full = VALVE_CD * PI * 0.02 * 0.02;
@@ -413,6 +433,44 @@ mod tests {
         );
     }
 
+    #[test]
+    fn two_valves_pass_twice_what_one_does_and_round_trip() {
+        // a pair opened together: two curtains and two seats, so twice one valve's area at every
+        // angle (the blend of the two areas is homogeneous: (2c)⁻ⁿ + (2p)⁻ⁿ = 2⁻ⁿ(c⁻ⁿ + p⁻ⁿ)).
+        // One valve of the pair's seat area (d·√2, the old lumping) has a curtain √2 times one
+        // valve's, not 2: at low lift it passes 0.71 of the pair
+        let one = exhaust();
+        let pair = ValveTiming { count: 2, ..one };
+        let lumped = ValveTiming {
+            diameter_m: one.diameter_m * 2f64.sqrt(),
+            ..one
+        };
+        for deg in [141.0, 160.0, 200.0, 260.0] {
+            assert_relative_eq!(
+                pair.flow_area(deg),
+                2.0 * one.flow_area(deg),
+                max_relative = 1e-12
+            );
+        }
+        let low = one.open_deg + 2.0;
+        assert_relative_eq!(
+            lumped.flow_area(low) / pair.flow_area(low),
+            0.5f64.sqrt(),
+            max_relative = 1e-3
+        );
+        let y = serde_yaml_ng::to_string(&pair).unwrap();
+        assert_eq!(serde_yaml_ng::from_str::<ValveTiming>(&y).unwrap(), pair);
+        let j = serde_json::to_string(&pair).unwrap();
+        assert_eq!(serde_json::from_str::<ValveTiming>(&j).unwrap(), pair);
+        // one valve writes no count, and a file without one reads one
+        assert!(!serde_yaml_ng::to_string(&one).unwrap().contains("count"));
+        let old: ValveTiming = serde_yaml_ng::from_str(
+            "open_deg: 340.0\nduration_deg: 265.0\nmax_lift_m: 0.0124\ndiameter_m: 0.0495\n",
+        )
+        .unwrap();
+        assert_eq!(old.count, 1);
+    }
+
     fn exhaust() -> ValveTiming {
         // opens 40° before BDC of power stroke, closes 15° after exhaust TDC
         ValveTiming {
@@ -420,6 +478,7 @@ mod tests {
             duration_deg: 235.0,
             max_lift_m: 0.009,
             diameter_m: 0.030,
+            count: 1,
             high: None,
         }
     }
@@ -472,6 +531,7 @@ mod tests {
             duration_deg: 40.0,
             max_lift_m: 0.01,
             diameter_m: 0.03,
+            count: 1,
             high: None,
         };
         assert_relative_eq!(v.lift(0.0), 0.01, max_relative = 1e-12); // 20° into the window = middle

@@ -28,15 +28,31 @@ engine:
       - 7
       - 8
   intake_valve:
-    open_deg: 340.0
+    open_deg: 380.0
     duration_deg: 270.0
     max_lift_m: 0.0115
-    diameter_m: 0.05
+    diameter_m: 0.0354
+    count: 2
   exhaust_valve:
     open_deg: 125.0
     duration_deg: 265.0
     max_lift_m: 0.0105
-    diameter_m: 0.043
+    diameter_m: 0.0304
+    count: 2
+  intake_phaser:
+    range_deg: 40.0
+    rate_deg_s: 60.0
+    map:
+    - rpm: 1000.0
+      full_load_deg: 40.0
+      no_load_deg: 0.0
+  exhaust_phaser:
+    range_deg: 32.0
+    rate_deg_s: 60.0
+    map:
+    - rpm: 1000.0
+      full_load_deg: 0.0
+      no_load_deg: 32.0
   spark_advance_deg: 28.0
   burn_duration_deg: 45.0
   flywheel_inertia_kgm2: 0.2
@@ -45,7 +61,7 @@ engine:
   idle_throttle: 0.0
   idle_rpm: 1000.0
   exhaust:
-    primary_length_m: 0.45
+    primary_length_m: 0.3473
     primary_diameter_m: 0.042
     collectors:
     - - 1
@@ -56,15 +72,23 @@ engine:
       - 6
       - 7
       - 8
-    collector_length_m: 0.3
+    collector_length_m: 0.3053
     collector_diameter_m: 0.065
     collector_extra_length_m: []
-    primary_length_deviation_m: []
+    primary_length_deviation_m:
+    - 0.0316
+    - -0.0475
+    - 0.0119
+    - 0.0593
+    - -0.0237
+    - -0.0356
+    - 0.0435
+    - -0.0079
     tail_length_m: 1.3
     tail_diameter_m: 0.065
     tail_outlets: 1
     muffler_transmission: 1.0
-    model: waveguide
+    model: fv
     muffler_volume_m3: 0.01
     muffler_packing:
       thickness_m: 0.025
@@ -73,7 +97,7 @@ engine:
     tail_spacing_m: 0.25
     after_collector:
     - kind: pipe
-      length_m: 0.3466
+      length_m: 0.3703
       diameter_m: 0.065
     - kind: catalyst
       length_m: 0.13
@@ -82,32 +106,39 @@ engine:
       wall_m: 0.000165
       cone_length_m: 0.0534
     - kind: pipe
-      length_m: 0.9466
-      diameter_m: 0.065
-    - kind: muffler
-      length_m: 0.35
-      diameter_m: 0.1279
-      tube_diameter_m: 0.065
-      packing_resistivity: 16000.0
-      packing_porosity: 0.95
-      lining_m: 0.0
-    - kind: pipe
-      length_m: 0.8
-      diameter_m: 0.065
-    - kind: muffler
-      length_m: 0.45
-      diameter_m: 0.2256
-      tube_diameter_m: 0.065
-      packing_resistivity: 16000.0
-      packing_porosity: 0.95
-      lining_m: 0.0
-    - kind: pipe
-      length_m: 0.3
+      length_m: 0.3133
       diameter_m: 0.065
     merge: null
-    branch_bypass: null
+    branch_bypass:
+      closed:
+      - kind: chamber
+        length_m: 0.45
+        diameter_m: 0.2522
+        port_diameter_m: 0.065
+        port_offset_m: 0.0519
+        lining_m: 0.0417
+        packing_resistivity: 16000.0
+      open:
+      - kind: pipe
+        length_m: 0.5014
+        diameter_m: 0.065
+      tips:
+      - kind: pipe
+        length_m: 0.21
+        diameter_m: 0.065
+      outlets: []
+      baffle_open_area: 1.0
+      open_rpm: 3000.0
+      open_throttle: 0.5
+      travel_s: 0.3
+      valve_clearance_m: 0.0005
+      shell_thickness_m: 0.0
+      shell_density_kg_m3: 7850.0
+      shell_area_m2: 0.0
+      shell_resonance_hz: 0.0
     steepening: true
-    gas_temperature: false
+    gas_temperature: true
+    fv_paths_gas_temperature: true
   intake:
     model: zero_d
     runner_length_m: 0.3
@@ -151,6 +182,7 @@ engine:
     compressor_whine: 1.0
     rolling: 0.0
     reverb: 0.0
+    room: null
     leveling: 0.0
     listener_distance_m: 3.0
     listener_angle_deg: 30.0
@@ -161,6 +193,8 @@ engine:
     wall_reflection: 0.8
   exhaust_reverse_cd_ratio: 0.75
   overrun_fuel_cut_rpm: 1500.0
+  overrun_fuel_cut_delay_s: 0.5
+  tip_out_s: 0.2857142857142857
   vehicle:
     name: Flat-plane V8 coupé
     mass_kg: 1485.0

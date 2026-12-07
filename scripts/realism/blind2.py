@@ -165,7 +165,12 @@ def judge(labels):
         print("  ".join(line))
 
 
-APPROVED = {"lfa": ["lfa-new", "lfa-approved"], "v8-flatplane": ["v8-flatplane-new"]}   # every build approved by ear; bound = their worst
+# every build approved by ear; bound = their worst. v8-flatplane-p458b: the 458 exhaust (PR #167),
+# heard better than the earlier research build (user, 2026-12-07). lfa-p458b: accepted by the user
+# the same day as no worse than main by ear (its fixes heard in another build: "equally bad"); the
+# LFA itself is fixed on its own branch.
+APPROVED = {"lfa": ["lfa-new", "lfa-approved", "lfa-p458b"],
+            "v8-flatplane": ["v8-flatplane-new", "v8-flatplane-p458b"]}
 STEP = {"hnr": 1.0, "echo": 2.0}   # dB over the approved build
 
 

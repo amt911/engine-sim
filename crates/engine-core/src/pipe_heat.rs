@@ -19,6 +19,63 @@ const EMISSIVITY: f64 = 0.8;
 const STEFAN_BOLTZMANN: f64 = 5.670e-8;
 /// Air around the pipes, K.
 pub const AMBIENT_K: f64 = 300.0;
+/// Laminar fully developed Nusselt number of a square channel at a constant wall temperature
+/// (Incropera & DeWitt, Table 8.1, b/a = 1.0). A catalyst's channels run laminar: a 400 cpsi
+/// brick of a few litres splits ~0.1 kg/s into ~10⁴ channels of ~1 mm, Re ≈ 300.
+const NU_SQUARE_CHANNEL: f64 = 2.98;
+/// Density of a ceramic monolith's walls, kg/m³: cordierite (2520 kg/m³) at 35 % porosity
+/// (US 8,632,872 B2, ceramic honeycomb structure: bulk density = density × (1 − porosity)).
+const MONOLITH_WALL_DENSITY: f64 = 1640.0;
+/// Net specific heat of a three-way catalyst's monolith, J/(kg·K): substrate, washcoat and can
+/// together, fitted to a production converter's measured warm-up (Lock et al., *Emission
+/// Control Science and Technology* 7, 2021, Table 8: 2318 for the front brick, 2360 the rear).
+const MONOLITH_NET_CP: f64 = 2318.0;
+/// A monolith's loss through its mat and can to the air, W/(m²·K) of can: the fitted effective
+/// conductivity 0.421 W/(m·K) over the 10 mm insulation (Lock et al., 2021, eqs. 31–32, Table 8).
+const MONOLITH_AMBIENT_U: f64 = 0.421 / 0.010;
+
+/// A catalyst's ceramic monolith, or a slice of it along the flow: square channels on a
+/// `pitch_m` grid with walls `wall_m` thick, across a face of `face_diameter_m`, `length_m`
+/// long. Its walls hold far more heat, over far more surface, than a pipe's: the gas leaves it
+/// at the walls' temperature (as Lock et al., 2021, eq. 27, model it).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Monolith {
+    pub face_diameter_m: f64,
+    pub length_m: f64,
+    pub pitch_m: f64,
+    pub wall_m: f64,
+}
+
+impl Monolith {
+    /// A channel's width, m.
+    fn channel(&self) -> f64 {
+        (self.pitch_m - self.wall_m).max(1e-6)
+    }
+    fn volume(&self) -> f64 {
+        std::f64::consts::PI * 0.25 * self.face_diameter_m.powi(2) * self.length_m
+    }
+    /// The open share of its face, w²/pitch².
+    fn open_share(&self) -> f64 {
+        (self.channel() / self.pitch_m).powi(2)
+    }
+    /// The channels' walls, m²: four sides of a channel per pitch² of face, 4w/pitch² per m³.
+    fn wetted_area(&self) -> f64 {
+        4.0 * self.channel() / self.pitch_m.powi(2) * self.volume()
+    }
+    /// The heat its walls hold, J/K.
+    fn heat_capacity(&self) -> f64 {
+        (1.0 - self.open_share()) * self.volume() * MONOLITH_WALL_DENSITY * MONOLITH_NET_CP
+    }
+    /// Its can, m²: where it loses heat outside ([`MONOLITH_AMBIENT_U`]).
+    fn can_area(&self) -> f64 {
+        std::f64::consts::PI * self.face_diameter_m * self.length_m
+    }
+    /// Gas at `t_gas` K to the channels' walls, W/(m²·K): Nu = 2.98 on the channel's width.
+    fn htc(&self, t_gas: f64) -> f64 {
+        let k = crate::exhaust::gas_viscosity(t_gas) * crate::gas::CP / crate::narrow_tube::PRANDTL;
+        NU_SQUARE_CHANNEL * k / self.channel()
+    }
+}
 
 /// Heat transfer coefficient from gas at `t_gas` K flowing at `mass_flow` kg/s to the wall of a
 /// pipe of `diameter_m`, W/(m²·K): Dittus–Boelter for gas being cooled, Nu = 0.023·Re^0.8·Pr^0.3
@@ -59,6 +116,8 @@ pub struct PipeHeat {
     settled: bool,
     /// The gas in the pipe, (mean, outlet) K: it follows the flow over its residence time.
     gas_k: Option<(f64, f64)>,
+    /// A catalyst's monolith slice instead of a pipe ([`PipeHeat::monolith`]).
+    monolith: Option<Monolith>,
 }
 
 impl PipeHeat {
@@ -69,6 +128,15 @@ impl PipeHeat {
             wall_k: AMBIENT_K,
             settled: false,
             gas_k: None,
+            monolith: None,
+        }
+    }
+
+    /// A slice of a catalyst's monolith: its channels' walls take the place of a pipe's.
+    pub fn monolith(m: Monolith) -> Self {
+        Self {
+            monolith: Some(m),
+            ..Self::new(m.length_m, m.face_diameter_m)
         }
     }
 
@@ -76,15 +144,34 @@ impl PipeHeat {
     /// (mean, outlet) temperatures, at the wall's temperature `t_wall`.
     fn exchange(&self, t_in: f64, mass_flow: f64, t_wall: f64) -> (f64, (f64, f64)) {
         let m = mass_flow.abs();
-        let area = std::f64::consts::PI * self.diameter_m * self.length_m;
+        let area = match &self.monolith {
+            Some(mono) => mono.wetted_area(),
+            None => std::f64::consts::PI * self.diameter_m * self.length_m,
+        };
         if m < 1e-12 {
             // still gas: it sits at the wall's temperature and carries no heat
             return (0.0, (t_wall, t_wall));
         }
-        let h = inside_htc(m, self.diameter_m, t_in);
+        let h = match &self.monolith {
+            Some(mono) => mono.htc(t_in),
+            None => inside_htc(m, self.diameter_m, t_in),
+        };
         let ntu = h * area / (m * crate::gas::CP);
         let (mean, out) = profile(t_in, t_wall, ntu);
         (m * crate::gas::CP * (t_in - out) / area, (mean, out))
+    }
+
+    /// The wall at `t_wall` taking `q` W per m² of its gas side: (the heat it keeps, the heat
+    /// it holds per kelvin), per m² of a pipe's sheet (which loses outside over the same area),
+    /// or a monolith's whole (which loses through its mat and can): it warms at their ratio, K/s.
+    fn balance(&self, q: f64, t_wall: f64) -> (f64, f64) {
+        match &self.monolith {
+            Some(m) => (
+                q * m.wetted_area() - MONOLITH_AMBIENT_U * (t_wall - AMBIENT_K) * m.can_area(),
+                m.heat_capacity(),
+            ),
+            None => (q - Self::loss(t_wall), WALL_HEAT_CAPACITY),
+        }
     }
 
     /// Heat flux the wall at `t_wall` loses outside, W/m²: convection and radiation.
@@ -105,11 +192,15 @@ impl PipeHeat {
             self.wall_k = self.steady_wall(t_in, mass_flow);
         }
         let (q, (mean, out)) = self.exchange(t_in, mass_flow, self.wall_k);
-        self.wall_k += dt * (q - Self::loss(self.wall_k)) / WALL_HEAT_CAPACITY;
+        let (net, capacity) = self.balance(q, self.wall_k);
+        self.wall_k += dt * net / capacity;
         // the gas moves toward the steady profile at its exchange rate (a cylinder's flow
         // pulses once a cycle: the gas in the pipe, renewed over several, does not)
         let (gm, go) = self.gas_k.unwrap_or((mean, out));
-        let rate = gas_exchange_rate(mass_flow, self.length_m, self.diameter_m, gm);
+        let rate = match &self.monolith {
+            Some(mono) => monolith_gas_rate(mono, mass_flow, gm),
+            None => gas_exchange_rate(mass_flow, self.length_m, self.diameter_m, gm),
+        };
         let f = 1.0 - (-rate * dt).exp();
         let gas = (gm + (mean - gm) * f, go + (out - go) * f);
         self.gas_k = Some(gas);
@@ -122,7 +213,7 @@ impl PipeHeat {
         let (mut lo, mut hi) = (AMBIENT_K, t_in.max(AMBIENT_K));
         for _ in 0..60 {
             let mid = 0.5 * (lo + hi);
-            if self.exchange(t_in, mass_flow, mid).0 > Self::loss(mid) {
+            if self.balance(self.exchange(t_in, mass_flow, mid).0, mid).0 > 0.0 {
                 lo = mid;
             } else {
                 hi = mid;
@@ -130,6 +221,14 @@ impl PipeHeat {
         }
         0.5 * (lo + hi)
     }
+}
+
+/// [`gas_exchange_rate`] in a monolith's channels: their gas (the open share of its volume)
+/// renewed at ṁ/(ρV_open) and cooled to the walls at hA/(ρV_open·c_p).
+fn monolith_gas_rate(m: &Monolith, mass_flow: f64, t_gas: f64) -> f64 {
+    let rho = crate::units::ATM_PA / (crate::gas::R_AIR * t_gas);
+    let mass = rho * m.open_share() * m.volume();
+    mass_flow.abs() / mass + m.htc(t_gas) * m.wetted_area() / (mass * crate::gas::CP)
 }
 
 /// Rate, 1/s, at which the gas in a pipe of `length_m` × `diameter_m` at `t_gas` K moves toward
@@ -178,6 +277,59 @@ mod tests {
         let (mean, out) = profile(1000.0, 600.0, 1.0);
         assert!((out - 747.15).abs() < 0.01, "outlet {out}");
         assert!((mean - 852.85).abs() < 0.01, "mean {mean}");
+    }
+
+    /// A 400 cpsi / 0.165 mm brick, Ø0.12 × 0.13 m.
+    fn brick() -> Monolith {
+        Monolith {
+            face_diameter_m: 0.12,
+            length_m: 0.13,
+            pitch_m: 0.0254 / 20.0,
+            wall_m: 0.000_165,
+        }
+    }
+
+    #[test]
+    fn a_monolith_has_the_hand_surface_and_heat() {
+        // pitch 1.27 mm, channel 1.105 mm, open (1.105/1.27)² = 0.7570; 1.4703 L:
+        // walls 4·1.105e-3/1.27e-3² · 1.4703e-3 = 4.0291 m²; 0.2430 of it cordierite at
+        // 1640 kg/m³ = 0.5858 kg, × 2318 J/(kg·K) = 1358.0 J/K
+        let m = brick();
+        assert!(
+            (m.wetted_area() - 4.0291).abs() < 1e-3,
+            "{}",
+            m.wetted_area()
+        );
+        assert!(
+            (m.heat_capacity() - 1358.0).abs() < 0.5,
+            "{}",
+            m.heat_capacity()
+        );
+    }
+
+    #[test]
+    fn a_monolith_lets_its_gas_out_at_its_walls_temperature_and_cools_slowly() {
+        // 0.05 kg/s (ṁc_p = 50.2 W/K) of 1100 K gas: NTU = hA/(ṁc_p), h = 2.98·k/1.105 mm,
+        // k = μc_p/0.71, μ(1100 K) = 4.40e-5: h ≈ 168, NTU ≈ 13.5, the gas leaves at the walls;
+        // they settle where 50.2·(1100 − T) = 42.1 W/(m²K)·0.0490 m²·(T − 300): T = 1068.4 K.
+        // Then 330 K air (μ = 1.99e-5: h ≈ 76, NTU ≈ 6.1, out 0.2 % of the way from the walls
+        // to the air: ≈ 1.7 K below them) for 0.2 s: the walls lose
+        // 50.2·(1068.4 − 330)·0.998 + 2.06·768 ≈ 38.6 kW of their 1358 J/K: 28.4 K/s, ≈ 5.7 K.
+        let mut m = PipeHeat::monolith(brick());
+        m.step(1100.0, 0.05, 1e-3);
+        assert!((m.wall_k - 1068.4).abs() < 0.5, "settled at {}", m.wall_k);
+        let hot = m.wall_k;
+        let mut out = 0.0;
+        for _ in 0..200 {
+            out = m.step(330.0, 0.05, 1e-3).1;
+        }
+        let drop = hot - m.wall_k;
+        assert!((5.2..6.2).contains(&drop), "walls cooled {drop} K");
+        assert!(
+            (m.wall_k - out - 1.7).abs() < 0.3,
+            "out {out}, walls {}",
+            m.wall_k
+        );
     }
 
     #[test]

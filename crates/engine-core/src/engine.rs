@@ -92,6 +92,18 @@ pub struct EngineDef {
     /// Deceleration fuel cut-off: with the throttle closed above this speed no fuel is injected
     /// (what production ECUs do on overrun); 0 disables it.
     pub overrun_fuel_cut_rpm: f64,
+    /// How long the ECU waits, s, once the throttle has closed above
+    /// [`Self::overrun_fuel_cut_rpm`] with a gear in ([`Controls::driveline_coupled`]), before it
+    /// cuts the fuel: it fires on through the wait with the spark retarded
+    /// ([`OVERRUN_FUEL_CUT_DELAY_S`]). A car's own calibration: 0 (the default) cuts at once,
+    /// and so does every lift in neutral.
+    pub overrun_fuel_cut_delay_s: f64,
+    /// Load-change damping of a drive-by-wire ECU, s: a released pedal's torque request falls
+    /// from full to none over at least this long, fuel and spark carrying on, and every actuator
+    /// the ECU drives (plate, cam phasers, exhaust valves) follows the request (Bosch, *Gasoline
+    /// Engine Management*, 2015: torque structure, load-change damping). 0: the pedal itself, as
+    /// a cable throttle has it.
+    pub tip_out_s: f64,
     /// The vehicle this engine drives (gearbox, mass, tyres). Files written before engines
     /// carried their vehicle get a generic car, never whatever was loaded before.
     #[serde(default = "crate::drivetrain::VehicleDef::default")]
@@ -189,6 +201,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.009,
                 diameter_m: 0.034,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -196,6 +209,7 @@ impl EngineDef {
                 duration_deg: 245.0,
                 max_lift_m: 0.008,
                 diameter_m: 0.029,
+                count: 1,
                 high: None,
             },
             vtec: None,
@@ -231,6 +245,7 @@ impl EngineDef {
                 branch_bypass: None,
                 steepening: true,
                 gas_temperature: false,
+                fv_paths_gas_temperature: false,
                 merge: None,
             },
             intake: IntakeDef::default(),
@@ -240,6 +255,8 @@ impl EngineDef {
             friction: crate::friction::FrictionDef::default(),
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            overrun_fuel_cut_delay_s: 0.0,
+            tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
             vehicle: crate::drivetrain::VehicleDef::single(),
@@ -304,6 +321,7 @@ impl EngineDef {
                 duration_deg: 230.0,
                 max_lift_m: 0.009,
                 diameter_m: 0.036,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -311,6 +329,7 @@ impl EngineDef {
                 duration_deg: 235.0,
                 max_lift_m: 0.0078,
                 diameter_m: 0.031,
+                count: 1,
                 high: None,
             },
             // a dual-mass flywheel's engine side (estimate)
@@ -423,6 +442,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.0134,
                 diameter_m: 0.0535,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -430,6 +450,7 @@ impl EngineDef {
                 duration_deg: 213.0,
                 max_lift_m: 0.0104,
                 diameter_m: 0.0416,
+                count: 1,
                 high: None,
             },
             flywheel_inertia_kgm2: 0.12,
@@ -499,6 +520,7 @@ impl EngineDef {
                 duration_deg: 283.0,
                 max_lift_m: base.intake_valve.max_lift_m * 1.5f64.sqrt(),
                 diameter_m: base.intake_valve.diameter_m * 1.5f64.sqrt(),
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -506,6 +528,7 @@ impl EngineDef {
                 duration_deg: 262.0,
                 max_lift_m: base.exhaust_valve.max_lift_m * 1.5f64.sqrt(),
                 diameter_m: base.exhaust_valve.diameter_m * 1.5f64.sqrt(),
+                count: 1,
                 high: None,
             },
             redline_rpm: 9500.0,
@@ -570,6 +593,7 @@ impl EngineDef {
                 duration_deg: 240.0,
                 max_lift_m: 0.0127,
                 diameter_m: 0.0509,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -577,6 +601,7 @@ impl EngineDef {
                 duration_deg: 240.0,
                 max_lift_m: 0.011,
                 diameter_m: 0.0438,
+                count: 1,
                 high: None,
             },
             flywheel_inertia_kgm2: 0.15,
@@ -730,6 +755,7 @@ impl EngineDef {
                 duration_deg: 265.0,
                 max_lift_m: 0.0124,
                 diameter_m: 0.0495,
+                count: 1,
                 high: Some(crate::valve::CamLobe {
                     open_deg: 338.0,
                     duration_deg: 301.0,
@@ -744,6 +770,7 @@ impl EngineDef {
                 duration_deg: 242.5,
                 max_lift_m: 0.0106,
                 diameter_m: 0.0424,
+                count: 1,
                 high: None,
             },
             flywheel_inertia_kgm2: 0.15,
@@ -923,6 +950,7 @@ impl EngineDef {
                 duration_deg: 270.0,
                 max_lift_m: 0.0124,
                 diameter_m: 0.0496,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -930,6 +958,7 @@ impl EngineDef {
                 duration_deg: 246.0,
                 max_lift_m: 0.0103,
                 diameter_m: 0.0412,
+                count: 1,
                 high: None,
             },
             vtec: None,
@@ -1028,9 +1057,15 @@ impl EngineDef {
                 after_collector: Vec::new(),
                 branch_bypass: None,
                 steepening: true,
-                // each pipe's gas at its own temperature (the LFA's refit with it on: harmonics
-                // H2–H4 1.5 dB from the dyno clips; the user chose it by ear, 2026-10-31)
+                // The LFA's refit ran with each pipe's gas at
+                // its own temperature on the waveguide (harmonics H2–H4 1.5 dB from the dyno
+                // clips; chosen by ear, 2026-10-31); its finite-volume exhaust (Ultra) was fitted
+                // with its designed paths at C_TAIL. Hot there too (2026-12-03), the orders moved
+                // off the real car's (RMS 13.1 dB against the ratchet's 11.0,
+                // `the_lfa_at_full_throttle_keeps_the_real_cars_orders`): on with the refit it
+                // needs.
                 gas_temperature: true,
+                fv_paths_gas_temperature: false,
                 // Both banks run into one rear muffler and leave through three tips together
                 // (Okamoto et al., SAE 2011-01-2024, Fig. 19; Toyota EPC 17410/17430): a Y into
                 // an 85 mm pipe, a transverse titanium muffler whose valve opens above 3000 rpm
@@ -1209,6 +1244,8 @@ impl EngineDef {
             },
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            overrun_fuel_cut_delay_s: 0.0,
+            tip_out_s: 0.0,
             // Okamoto et al., SAE 2011-01-2024, Table 1: red zone 9000 rpm, shutoff 9500
             shutoff_rpm: 9500.0,
             exhaust_reverse_cd_ratio: 0.75,
@@ -1225,7 +1262,7 @@ impl EngineDef {
     /// fires the banks alternately (1-5-3-7-4-8-2-6, banks 1–4 and 5–8): each bank is an
     /// even-firing inline-4, its order-4 pulses half a period from the other bank's, so order
     /// 8 dominates (the high, clean scream). Not public, estimated: rod, cams, valve sizes
-    /// (4 valves lumped into one), exhaust lengths, inertia.
+    /// (two of each), exhaust lengths, inertia.
     pub fn flatplane_v8() -> Self {
         Self {
             name: "Flat-plane V8 4.5".into(),
@@ -1243,23 +1280,50 @@ impl EngineDef {
                 banks: vec![vec![1, 2, 3, 4], vec![5, 6, 7, 8]],
             },
             combustion: Combustion::Spark,
+            // the inlet cam parked late (opens 20° after TDC); its phaser turns it 40° early
+            // under load, to the 20° before TDC it held fixed
             intake_valve: ValveTiming {
-                open_deg: 340.0,
+                open_deg: 380.0,
                 duration_deg: 270.0,
                 max_lift_m: 0.0115,
-                diameter_m: 0.050,
+                // two inlets and two exhausts, each of half the lumped seat's area (ESTIMATE:
+                // the lumped 50 and 43 mm were estimates)
+                diameter_m: 0.0354,
+                count: 2,
                 high: None,
             },
             exhaust_valve: ValveTiming {
                 open_deg: 125.0,
                 duration_deg: 265.0,
                 max_lift_m: 0.0105,
-                diameter_m: 0.043,
+                diameter_m: 0.0304,
+                count: 2,
                 high: None,
             },
             vtec: None,
-            intake_phaser: None,
-            exhaust_phaser: None,
+            // The F136 phases both camshafts continuously (Ferrari 458 Italia press kit). Its
+            // ranges and map are not published: ESTIMATE, the LFA's VVT-i class (inlet 40°,
+            // exhaust 32°, 60°/s) and the low-load rule of minimal overlap (Bosch, *Gasoline
+            // Engine Management*, 2015): full load as the cams stood fixed (50° of overlap),
+            // released the inlet parked late and the exhaust turned 32° early, no overlap.
+            intake_phaser: Some(crate::valve::Phaser {
+                range_deg: 40.0,
+                rate_deg_s: 60.0,
+                map: vec![crate::valve::PhaserPoint {
+                    rpm: 1000.0,
+                    full_load_deg: 40.0,
+                    no_load_deg: 0.0,
+                }],
+            }),
+            exhaust_phaser: Some(crate::valve::Phaser {
+                range_deg: 32.0,
+                rate_deg_s: 60.0,
+                map: vec![crate::valve::PhaserPoint {
+                    rpm: 1000.0,
+                    full_load_deg: 0.0,
+                    no_load_deg: 32.0,
+                }],
+            }),
             spark_advance_deg: 28.0,
             burn_duration_deg: 45.0,
             // a light, high-revving car engine: the LFA's class
@@ -1292,6 +1356,7 @@ impl EngineDef {
                 branch_bypass: None,
                 steepening: true,
                 gas_temperature: false,
+                fv_paths_gas_temperature: false,
                 merge: None,
             },
             intake: IntakeDef::default(),
@@ -1301,19 +1366,30 @@ impl EngineDef {
             friction: crate::friction::FrictionDef::default(),
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1500.0,
+            overrun_fuel_cut_delay_s: OVERRUN_FUEL_CUT_DELAY_S,
+            tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
             vehicle: crate::drivetrain::VehicleDef::flatplane_v8(),
             turbo: None,
         }
-        .with_road_exhaust()
-        .with_packed_rear_box()
+        .with_458_exhaust()
+        .with_shuffle_tip_out()
     }
 
-    /// The 458 Italia's own exhaust on a flat-plane V8 ([`EngineDef::flatplane_v8`] keeps the
-    /// road rule's until the finite-volume exhaust follows the load: lifting from 9000 rpm its
-    /// pumping, as loud in the treble as the fired pull, left through the open bypass as a
-    /// +2.7 dB(A) burst, 2026-12-02). FV pipes (the waveguide's steepened fronts fill 2–8 kHz
+    /// A drive-by-wire ECU's load-change damping ([`EngineDef::tip_out_s`]) over one period of
+    /// its car's driveline shuffle: a linear ramp of length T has no energy at 1/T, so the shunt
+    /// mode is not kicked. Lifting from the limiter, the plate slammed shut in 0.1 s pulled the
+    /// manifold through 0.4–0.3 bar while the 458's bypass valves were still open and the
+    /// pumping out of the ports stood 6 dB over the pull for 0.1 s (2026-12-03).
+    pub fn with_shuffle_tip_out(mut self) -> Self {
+        self.tip_out_s = 1.0 / self.vehicle.shuffle_hz;
+        self
+    }
+
+    /// The 458 Italia's own exhaust on a flat-plane V8, the preset's since the user heard it
+    /// against the road rule's (2026-12-03: "suena muchísimo mejor"; the road exhaust left the
+    /// block's radiation over the pipe's, 84 against 69 dB(A) at the listener). FV pipes (the waveguide's steepened fronts fill 2–8 kHz
     /// between the lines, wind −15 dB at 6600–8000 rpm held, where the 458's recordings hold
     /// −31 … −39); the equal-length primaries as built, the LFA's ±3 cm (σ 1.8 cm), an ESTIMATE,
     /// no 458 drawing in hand (identical ones return the flow noise of the catalyst's inlet off
@@ -1321,13 +1397,54 @@ impl EngineDef {
     /// at 6600 rpm against 16.7 with these); the mid-engined path, and the separate right and
     /// left rear silencers, each bypassed by its own valve from about 3000 rpm under heavy
     /// throttle, shut again on a lift (owners on FerrariChat; about 2500 in Race mode; half the
-    /// pedal is an ESTIMATE of "heavy").
+    /// pedal is an ESTIMATE of "heavy"). The paths run at the gas's own temperature, cooled by
+    /// their walls ([`crate::pipe_heat`]): at the fixed 500 m/s (622 K) the bank order 2 sank
+    /// 20 dB under order 4 at 8700 rpm, where the 458's recordings hold it 20 dB over (293.8 Hz
+    /// at 8810 rpm, `_csD0EgiWoQ`), the full-load gas at the ports being ≈ 1200 K.
     pub fn with_458_exhaust(mut self) -> Self {
         self.exhaust.primary_length_deviation_m =
             vec![0.016, -0.024, 0.006, 0.030, -0.012, -0.018, 0.022, -0.004];
         self.exhaust.model = ExhaustModel::Fv;
+        self.exhaust.gas_temperature = true;
+        self.exhaust.fv_paths_gas_temperature = true;
         self.with_mid_engine_exhaust()
             .with_valved_rear_box(3000.0, 0.5)
+            .with_458_fitted_lengths()
+    }
+
+    /// The 458 exhaust's ESTIMATED lengths fitted to the car's exterior recording
+    /// (`sskfMHHMB0M`, stationary revs; the user's OK of 2026-12-03, each length within ±30 % of
+    /// its estimate): a coordinate search over the primaries (their common length and the scale
+    /// of their spread, each held within its own bound), the collectors, the pipes either side
+    /// of the catalyst, the bypass's open path and the tips, judged by orders 1–10 at the
+    /// listener at 7300 and 8700 rpm against the recording's (orders 2 and 4, the bank's and the
+    /// engine's, weighted ×3): rms error 22.1 → 9.3 dB (2026-12-04). Shorter primaries and tips
+    /// than the estimates; the bank order 2 over order 4, as recorded. The open path stays a
+    /// plain pipe past the box (owners: the open valve lets the gas skip the silencer): a
+    /// perforated tube through the lined box fitted to 7.6 dB, but stood only 0.5 dB(A) over the
+    /// shut path at full load — no valve the owners would hear (user's choice, 2026-12-04).
+    fn with_458_fitted_lengths(mut self) -> Self {
+        use crate::exhaust::Segment;
+        let x = &mut self.exhaust;
+        x.primary_length_m = 0.3473;
+        x.primary_length_deviation_m = vec![
+            0.0316, -0.0475, 0.0119, 0.0593, -0.0237, -0.0356, 0.0435, -0.0079,
+        ];
+        x.collector_length_m = 0.3053;
+        let set = |s: &mut Segment, l: f64| {
+            if let Segment::Pipe { length_m, .. } = s {
+                *length_m = l;
+            }
+        };
+        if let [to_cat, _, from_cat] = x.after_collector.as_mut_slice() {
+            set(to_cat, 0.3703);
+            set(from_cat, 0.3133);
+        }
+        if let Some(b) = &mut x.branch_bypass {
+            b.open.iter_mut().for_each(|s| set(s, 0.5014));
+            b.tips.iter_mut().for_each(|s| set(s, 0.21));
+        }
+        self
     }
 
     /// Cross-plane V8 after the GM LS3 (C6 Corvette): 6,162 cc from 103.25 × 92 mm, 10.7:1,
@@ -1357,6 +1474,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.014,
                 diameter_m: 0.055,
+                count: 1,
                 high: None,
             },
             exhaust_valve: ValveTiming {
@@ -1364,6 +1482,7 @@ impl EngineDef {
                 duration_deg: 250.0,
                 max_lift_m: 0.0138,
                 diameter_m: 0.0404,
+                count: 1,
                 high: None,
             },
             vtec: None,
@@ -1402,6 +1521,7 @@ impl EngineDef {
                 branch_bypass: None,
                 steepening: true,
                 gas_temperature: false,
+                fv_paths_gas_temperature: false,
                 merge: None,
             },
             intake: IntakeDef::default(),
@@ -1416,6 +1536,8 @@ impl EngineDef {
             },
             sound: SoundDef::default(),
             overrun_fuel_cut_rpm: 1300.0,
+            overrun_fuel_cut_delay_s: 0.0,
+            tip_out_s: 0.0,
             shutoff_rpm: 0.0,
             exhaust_reverse_cd_ratio: 0.75,
             vehicle: crate::drivetrain::VehicleDef::crossplane_v8(),
@@ -1467,34 +1589,6 @@ impl EngineDef {
             self.displacement_m3() / branches as f64,
             self.exhaust.tail_diameter_m,
         );
-        self
-    }
-
-    /// The rear box back to the packed straight-through can it was before the lined chamber
-    /// ([`crate::exhaust::packed_can`], same length and shell). On the flat-plane V8's banks the
-    /// primaries, collector and catalyst, the boxes after them taking the waves both ways, hold a
-    /// trough of about 20 dB on the firing order near 410 Hz (6000–6600 rpm, port to tail,
-    /// 2026-12-02; it goes without the catalyst or without the boxes' loss). The packed can buried
-    /// the firing order 10 dB, the lined chamber passes it, and the trough then set the full-load
-    /// level: −0.9 dB(A)/octave and a lift 2.8 dB under the pull, against main's +7.1 and 6.7. Kept
-    /// until the trough is understood (the user, 2026-12-02).
-    fn with_packed_rear_box(mut self) -> Self {
-        use crate::exhaust::Segment;
-        if let Some(rear) = self
-            .exhaust
-            .after_collector
-            .iter_mut()
-            .rev()
-            .find(|s| matches!(s, Segment::Chamber { .. }))
-            && let Segment::Chamber {
-                length_m,
-                diameter_m,
-                port_diameter_m,
-                ..
-            } = *rear
-        {
-            *rear = crate::exhaust::packed_can(length_m, diameter_m, port_diameter_m);
-        }
         self
     }
 
@@ -1666,6 +1760,9 @@ pub struct Controls {
     /// [`MAX_RETARD_DEG`]). A full cut asks for no torque: a closed throttle at speed, which
     /// the overrun cut-off answers by cutting the fuel. Default 0.
     pub torque_cut: f64,
+    /// The driveline carries the car to the crank (a gear in, the clutch shut): the ECU's
+    /// load-change damping ([`EngineDef::tip_out_s`]) acts only then. Default false.
+    pub driveline_coupled: bool,
 }
 
 impl Default for Controls {
@@ -1678,6 +1775,7 @@ impl Default for Controls {
             hold_rpm: None,
             extra_inertia_kgm2: 0.0,
             torque_cut: 0.0,
+            driveline_coupled: false,
         }
     }
 }
@@ -1747,6 +1845,9 @@ const BLOWBY_AREA_FRACTION: f64 = 1e-4;
 const NO_LOAD_MAP_RATIO: f64 = 0.3;
 /// Density of the air the intake draws, kg/m³ (1 atm, 300 K).
 const AIR_DENSITY: f64 = crate::units::ATM_PA / (crate::gas::R_AIR * 300.0);
+/// Cycles the ports' outflow means run before the exhaust takes their temperatures: a mean over
+/// one cycle, started from nothing, is within e⁻³ = 5 % of the outflow's after three.
+const PORT_MEANS_SETTLE_CYCLES: f64 = 3.0;
 /// Throttle plate actuator speed, full travel per second (0.1 s closed to wide open).
 const PLATE_TRAVEL_PER_S: f64 = 10.0;
 /// Throttle dashpot: when released, the plate is caught at a few percent of its *travel* and
@@ -1861,14 +1962,35 @@ const TAIL_T_K: f64 =
 /// Speed of a sonic (choked) exit from gas at [`TAIL_T_K`]: c* = c·√(2/(γ+1)), m/s.
 const TAIL_SONIC: f64 = crate::exhaust::C_TAIL * 0.912_870_929_175_276_9;
 
+/// Speed of sound of the gas a tail lets out at `t_k`, m/s: √(γRT), exactly
+/// [`crate::exhaust::C_TAIL`] at the fixed [`TAIL_T_K`] (the path without the gas temperature
+/// stays as it was).
+fn tail_sound_speed(t_k: f64) -> f64 {
+    if t_k == TAIL_T_K {
+        crate::exhaust::C_TAIL
+    } else {
+        (crate::gas::GAMMA * crate::gas::R_AIR * t_k).sqrt()
+    }
+}
+
+/// Density of the gas a tail lets out at `t_k` into the street's pressure, kg/m³ (exactly
+/// [`crate::exhaust::tail_reference_density`] at [`TAIL_T_K`]).
+fn tail_density(t_k: f64) -> f64 {
+    if t_k == TAIL_T_K {
+        crate::exhaust::tail_reference_density()
+    } else {
+        crate::units::ATM_PA / (crate::gas::R_AIR * t_k)
+    }
+}
+
 /// The way out after the collector, quasi-steady at the mean exhaust flow `m` (kg/s):
 /// (backpressure, Pa; exit velocity, m/s). The open end is an orifice of the outlet's bore into
 /// the atmosphere (the compressible orifice of [`crate::gas::orifice_mass_flow`], solved
 /// backwards for the pressure that passes `m` — past the critical ratio it chokes, and the
 /// pressure behind it climbs), plus the pipes' wall friction (Darcy) and the catalysts'
 /// laminar resistance ([`crate::exhaust::ExitLosses`]). The jet leaves at the isentropic speed
-/// of that expansion, at most sonic.
-fn tail_exit(m: f64, losses: &crate::exhaust::ExitLosses) -> (f64, f64) {
+/// of that expansion, at most sonic. `t_k`: the stagnation temperature of the gas it lets out, K.
+fn tail_exit(m: f64, losses: &crate::exhaust::ExitLosses, t_k: f64) -> (f64, f64) {
     if m <= 0.0 {
         return (0.0, 0.0);
     }
@@ -1879,21 +2001,21 @@ fn tail_exit(m: f64, losses: &crate::exhaust::ExitLosses) -> (f64, f64) {
     // ṁ = A·p₀/√(RT)·Γ. Subsonic, with x = (p_a/p₀)^((γ−1)/γ) and n = 2γ/(γ−1):
     // ṁ·√(RT)/(A·p_a) = K = √(n(1 − x))/x, so K²x² + n·x − n = 0 and x = 2n/(n + √(n² + 4nK²))
     // (the root in (0, 1], written without the cancellation at small K).
-    let rt = (R_AIR * TAIL_T_K).sqrt();
+    let rt = (R_AIR * t_k).sqrt();
     let choked = m * rt / (a * CHOKED_FLOW_FACTOR);
     // The jet leaves at √(2c_pT(1 − x)): sonic (c*) when choked.
     let (p0, u) = if atm / choked <= CRITICAL_PRESSURE_RATIO {
-        (choked, TAIL_SONIC)
+        (choked, tail_sound_speed(t_k) * 0.912_870_929_175_276_9)
     } else {
         let n = 2.0 * GAMMA / (GAMMA - 1.0);
         let k = m * rt / (a * atm);
         let x = 2.0 * n / (n + (n * n + 4.0 * n * k * k).sqrt());
         (
             atm / x.powf(GAMMA / (GAMMA - 1.0)),
-            (2.0 * crate::gas::CP * TAIL_T_K * (1.0 - x)).sqrt(),
+            (2.0 * crate::gas::CP * t_k * (1.0 - x)).sqrt(),
         )
     };
-    let rho = p0 / (crate::gas::R_AIR * TAIL_T_K);
+    let rho = p0 / (crate::gas::R_AIR * t_k);
     let friction = losses.friction * m * m / (2.0 * rho);
     let laminar = losses.laminar * m / rho;
     (p0 - atm + friction + laminar, u)
@@ -2123,6 +2245,19 @@ pub fn retard_for(efficiency: f64) -> f64 {
 /// fit (Fig. 9.16, combustion retard to 40°). What it cannot take the air channel does
 /// ([`Controls::torque_cut`]).
 pub const MAX_RETARD_DEG: f64 = 40.0;
+
+/// The overrun cut-off's delay, s ([`EngineDef::overrun_fuel_cut_delay_s`]). ECUs hold the cut
+/// back after the throttle closes, against the jolt of a sudden torque drop: 0.1–0.5 s (Nissan,
+/// US 4395984), 0.5–1.0 s (Fuji, US 4870933), about 0.5 s with the spark retarded meanwhile
+/// (Honda, US 6907871). The Ferrari 458's recordings fire on 0.4–0.6 s after a lift from 9000 rpm
+/// (`_csD0EgiWoQ`: its speed holds near 6400 rpm, then the sound drops 10 dB at once).
+pub const OVERRUN_FUEL_CUT_DELAY_S: f64 = 0.5;
+
+/// How long the ECU takes to retard the spark to [`MAX_RETARD_DEG`] once the pedal is up and
+/// the overrun cut-off waits, s: progressively (Honda, US 6907871; Bosch's load-change damping
+/// lets the torque request fall, not drop). ESTIMATE: two to three cycles at 6000 rpm, so the
+/// charges already drawn when the pedal lifts burn near their best spark, not 40° late and hot.
+const OVERRUN_RETARD_RAMP_S: f64 = 0.1;
 
 /// The crank-synchronous channel of a torque cut: the spark retard, ° crank, that takes away
 /// what the charge left (`charge_share` of the charge before the cut) holds above the cut's
@@ -2436,6 +2571,11 @@ pub struct Engine {
     /// The ECU's injection cut-offs, each with its hysteresis: overrun (pedal released at
     /// speed) and the speed limiter.
     overrun_cut: bool,
+    /// How long the pedal has been up, s: the overrun cut-off's delay runs from its release
+    /// ([`Engine::fuel_cutoffs`]); infinite for an engine whose pedal was never pressed.
+    pedal_up_s: f64,
+    /// On overrun with the fuel still on: the cut-off waiting its delay.
+    overrun_waiting: bool,
     /// The ECU's air channel during a torque cut: the trapped charge it last saw, as a share
     /// of the charge before the cut (`charge_ref`, kg), and the trim on the pedal's throttle
     /// its charge loop holds.
@@ -2451,6 +2591,8 @@ pub struct Engine {
     fuel_gov: f64,
     /// Opening the throttle dashpot holds (fraction of the plate's area), decaying.
     dashpot: f64,
+    /// The driver's request the ECU passes on ([`EngineDef::tip_out_s`]), 0–1.
+    ecu_pedal: f64,
     /// Throttle plate position in pedal units (0..=1), following the pedal at the actuator's
     /// speed.
     plate: f64,
@@ -2541,6 +2683,9 @@ pub struct Engine {
     tail_u: Vec<f64>,
     /// Each tail's mean exit velocity this step (mass continuity), m/s.
     tail_u_mean: Vec<f64>,
+    /// The temperature of the gas each tail lets out, K: the exhaust's when it follows its gas
+    /// ([`crate::exhaust::ExhaustDef::gas_temperature`]), else the tail's fixed [`TAIL_T_K`].
+    tail_t_k: Vec<f64>,
     /// The tails' signals this step, kept between steps (no allocation per step).
     tails_buf: Vec<f64>,
     /// The exhaust net when it runs elsewhere ([`Engine::detach_exhaust`]).
@@ -2573,6 +2718,9 @@ pub struct Engine {
     cyl_mean_outflow: Vec<f64>,
     cyl_mean_enthalpy_flow: Vec<f64>,
     cyl_port_k: Vec<f64>,
+    /// Cycles those means have run since they started from nothing: the exhaust is handed the
+    /// ports' temperatures once they stand ([`PORT_MEANS_SETTLE_CYCLES`]).
+    port_k_cycles: f64,
     /// Steps since the pipes' friction last followed the mean flows.
     friction_age: usize,
     flows: Vec<f64>,
@@ -2766,9 +2914,12 @@ impl Engine {
             diesel_fuel: 0.0,
             fuel_gov: 0.0,
             dashpot: 0.0,
+            ecu_pedal: 0.0,
             plate: 0.0,
             iac_last_rpm: initial_rpm,
             overrun_cut: false,
+            pedal_up_s: f64::INFINITY,
+            overrun_waiting: false,
             charge_ref: 0.0,
             charge_share: 1.0,
             air_trim: 1.0,
@@ -2819,6 +2970,7 @@ impl Engine {
             tail_dc: Vec::new(),
             tail_u: Vec::new(),
             tail_u_mean: Vec::new(),
+            tail_t_k: Vec::new(),
             tails_buf: Vec::new(),
             remote: RemoteSlot(None),
             tail_backpressure: Vec::new(),
@@ -2835,6 +2987,7 @@ impl Engine {
             cyl_mean_flow: Vec::new(),
             cyl_mean_outflow: Vec::new(),
             cyl_mean_enthalpy_flow: Vec::new(),
+            port_k_cycles: 0.0,
             cyl_port_k: Vec::new(),
             friction_age: 0,
             flows: Vec::new(),
@@ -2929,7 +3082,13 @@ impl Engine {
         let raw = (rpm - self.iac_last_rpm) / dt;
         self.iac_last_rpm = rpm;
         self.iac_rate += (raw - self.iac_rate) * (dt / IAC_RATE_TAU_S).min(1.0);
-        if c.throttle > 0.01 || !c.ignition || rpm < 0.4 * target || self.overrun_cut {
+        // on overrun (cut, or waiting its delay) the engine is not idling: the loop holds
+        if c.throttle > 0.01
+            || !c.ignition
+            || rpm < 0.4 * target
+            || self.overrun_cut
+            || self.overrun_waiting
+        {
             self.idle_spark_deg = self.slew_spark(0.0, dt);
             return;
         }
@@ -3001,23 +3160,49 @@ impl Engine {
     }
 
     /// Update the injection cut-offs from the speed and the pedal, each switching off only once
-    /// the speed has crossed back past its hysteresis.
-    fn fuel_cutoffs(&mut self, throttle: f64) {
+    /// the speed has crossed back past its hysteresis. `coupled`: the driveline carries the car
+    /// to the crank ([`Controls::driveline_coupled`]).
+    fn fuel_cutoffs(&mut self, throttle: f64, coupled: bool, dt: f64) {
         let rpm = self.rpm();
         let cut = self.def.overrun_fuel_cut_rpm;
         let resume = (self.def.idle_rpm + FUEL_REACTIVATION_ABOVE_IDLE_RPM)
             .min(cut - FUEL_CUT_HYSTERESIS_RPM);
         // a diesel's governor already gives no fuel above idle with the pedal up
-        self.overrun_cut = self.def.combustion.is_spark()
-            && cut > 0.0
-            && throttle <= 0.01
-            && (rpm > cut || (self.overrun_cut && rpm > resume));
+        let overrun = self.def.combustion.is_spark() && cut > 0.0 && throttle <= 0.01;
+        // the cut waits its delay from the pedal's release (Fuji: from the idle switch closing;
+        // a start's flare, the pedal never pressed, is cut at once)
+        self.pedal_up_s = if throttle <= 0.01 {
+            self.pedal_up_s + dt
+        } else {
+            0.0
+        };
+        // the delay damps the car's jolt: with no gear in there is none, so it cuts at once
+        let delay = if coupled {
+            self.def.overrun_fuel_cut_delay_s
+        } else {
+            0.0
+        };
+        let waited = self.pedal_up_s >= delay;
+        self.overrun_cut = overrun && ((rpm > cut && waited) || (self.overrun_cut && rpm > resume));
+        self.overrun_waiting = overrun && rpm > cut && !waited;
         let red = if self.def.shutoff_rpm > 0.0 {
             self.def.shutoff_rpm
         } else {
             self.def.redline_rpm
         };
         self.limiter_cut = rpm >= red || (self.limiter_cut && rpm > red - LIMITER_HYSTERESIS_RPM);
+    }
+
+    /// The spark retard, ° crank, the ECU holds through the overrun cut-off's delay: the pedal
+    /// up asks for no torque, so the torque structure takes what the charges still hold away
+    /// with the spark (Bosch 2015, torque structure), retarding it progressively over
+    /// [`OVERRUN_RETARD_RAMP_S`] as far as it goes ([`MAX_RETARD_DEG`]).
+    fn overrun_retard_deg(&self) -> f64 {
+        if self.overrun_waiting {
+            MAX_RETARD_DEG * (self.pedal_up_s / OVERRUN_RETARD_RAMP_S).min(1.0)
+        } else {
+            0.0
+        }
     }
 
     /// The ECU's spark advance for cylinder `i`'s charge, ° BTDC: MBT for its flame.
@@ -3032,6 +3217,28 @@ impl Engine {
     fn slew_spark(&self, want: f64, dt: f64) -> f64 {
         let max = 0.5 * self.omega.abs().to_degrees() * dt;
         self.idle_spark_deg + (want - self.idle_spark_deg).clamp(-max, max)
+    }
+
+    /// The driver's request as the ECU passes it on ([`EngineDef::tip_out_s`]): with the
+    /// driveline coupled ([`Controls::driveline_coupled`]) a released pedal's falls no faster
+    /// than full to none over `tip_out_s`; pressed, or in neutral, at once.
+    fn ecu_request(&mut self, c: &Controls, dt: f64) -> Controls {
+        let tip = self.def.tip_out_s;
+        let pedal = c.throttle.clamp(0.0, 1.0);
+        if tip <= 0.0 || !c.driveline_coupled {
+            // nothing to damp: the request is the pedal (and a coupling later starts from it)
+            self.ecu_pedal = pedal;
+            return *c;
+        }
+        self.ecu_pedal = if pedal < self.ecu_pedal {
+            (self.ecu_pedal - dt / tip).max(pedal)
+        } else {
+            pedal
+        };
+        Controls {
+            throttle: self.ecu_pedal,
+            ..*c
+        }
     }
 
     /// The throttle plate follows the pedal no faster than its actuator travels: an electronic
@@ -3092,8 +3299,21 @@ impl Engine {
             * (self.omega / 5.0).tanh()
     }
 
+    /// The ports' outflow temperatures to hand the exhaust: none until their cycle means, run
+    /// `cycles` from nothing, stand ([`PORT_MEANS_SETTLE_CYCLES`]) — the air they start from is
+    /// a placeholder, and the walls settle on the first temperatures they are handed.
+    fn standing(port_k: &[f64], cycles: f64) -> &[f64] {
+        if cycles >= PORT_MEANS_SETTLE_CYCLES {
+            port_k
+        } else {
+            &[]
+        }
+    }
+
     /// Advance by `dt` seconds; returns the raw acoustic source sample (Pa).
     pub fn step(&mut self, dt: f64, c: &Controls) -> f64 {
+        let eased = self.ecu_request(c, dt);
+        let c = &eased;
         let g = self.def.geometry;
         // each chamber's cycle angle: the crank's, or ⅔ of a Wankel's eccentric shaft
         let shaft_k = self.def.chamber_ratio();
@@ -3111,7 +3331,7 @@ impl Engine {
         };
         let demand = c.throttle * self.air_trim;
         // the ECU first decides whether it injects, then trims the idle accordingly
-        self.fuel_cutoffs(c.throttle);
+        self.fuel_cutoffs(c.throttle, c.driveline_coupled, dt);
         self.idle_control(dt, c);
         self.plate_step(demand, dt);
         self.dashpot_step(self.plate, dt);
@@ -3211,7 +3431,8 @@ impl Engine {
 
         let mut gas_torque = 0.0;
         let spark_rpm = self.rpm();
-        let retard = torque_intervention(c.torque_cut, self.charge_share);
+        let retard =
+            torque_intervention(c.torque_cut, self.charge_share).max(self.overrun_retard_deg());
         let diesel = self.def.combustion.diesel().cloned();
         let n_cyl = self.cyl.len();
         for i in 0..n_cyl {
@@ -3813,6 +4034,14 @@ impl Engine {
         let turbine_dp_dm = self.turbo_seen.map_or(0.0, |s| s.turbine_dp_dm);
         match (&mut self.net, &mut self.fv, &mut self.remote.0) {
             (_, Some(fv), _) => {
+                // the gas's temperature follows the cycle's means every 64 steps, as on the
+                // waveguide (a no-op without `gas_temperature`)
+                self.friction_age += 1;
+                if self.friction_age >= 64 {
+                    self.friction_age = 0;
+                    fv.set_port_temperature(Self::standing(&self.cyl_port_k, self.port_k_cycles));
+                    fv.set_mean_flow(&self.cyl_mean_flow, &self.tail_mean_flow);
+                }
                 fv.set_outflow_mach(&self.tail_mach);
                 fv.set_engine_speed(rpm);
                 fv.set_throttle(c.throttle);
@@ -3846,7 +4075,7 @@ impl Engine {
                     throttle: c.throttle,
                 });
                 if due {
-                    net.set_port_temperature(&self.cyl_port_k);
+                    net.set_port_temperature(Self::standing(&self.cyl_port_k, self.port_k_cycles));
                 }
                 net.prepare(&self.tail_mach, mean);
                 net.step(&self.flows);
@@ -4048,6 +4277,7 @@ impl Engine {
             self.tail_dc = vec![0.0; n_tails];
             self.tail_u = vec![0.0; n_tails];
             self.tail_u_mean = vec![0.0; n_tails];
+            self.tail_t_k = vec![TAIL_T_K; n_tails];
             self.tail_backpressure = vec![0.0; n_tails];
             self.exit_losses = Some(self.def.exhaust.exit_losses());
             self.tail_mach = vec![0.0; n_tails];
@@ -4066,7 +4296,9 @@ impl Engine {
                     self.cyl_mean_outflow = vec![0.0; self.cyl.len()];
                     self.cyl_mean_enthalpy_flow = vec![0.0; self.cyl.len()];
                     self.cyl_port_k = vec![crate::pipe_heat::AMBIENT_K; self.cyl.len()];
+                    self.port_k_cycles = 0.0;
                 }
+                self.port_k_cycles += k;
                 for (i, cs) in self.cyl.iter().enumerate() {
                     let m = &mut self.cyl_mean_outflow[i];
                     *m += (cs.port_outflow - *m) * k;
@@ -4086,12 +4318,15 @@ impl Engine {
                     .map(|&i| self.cyl[i].port_flow)
                     .sum();
                 self.tail_mean_flow[t] += (m - self.tail_mean_flow[t]) * k;
+                if let Some(&t_k) = self.fv.as_ref().and_then(|f| f.tail_temperatures().get(t)) {
+                    self.tail_t_k[t] = t_k;
+                }
                 let losses = self
                     .exit_losses
                     .get_or_insert_with(|| self.def.exhaust.exit_losses());
-                let (back, u_mean) = tail_exit(self.tail_mean_flow[t], losses);
+                let (back, u_mean) = tail_exit(self.tail_mean_flow[t], losses, self.tail_t_k[t]);
                 self.tail_backpressure[t] = back;
-                self.tail_mach[t] = u_mean / crate::exhaust::C_TAIL;
+                self.tail_mach[t] = u_mean / tail_sound_speed(self.tail_t_k[t]);
                 self.tail_u_mean[t] = u_mean;
             }
         }
@@ -4441,16 +4676,27 @@ impl Engine {
             self.tail_dc[t] += (signal - self.tail_dc[t]) * k;
             // the swing rides on the mean; no exit blows past sound (it chokes first)
             let swing = tail_swing_velocity(signal - self.tail_dc[t], z, outlets);
-            self.tail_u[t] = (u_mean[t] + swing).min(TAIL_SONIC);
+            let sonic = match self.tail_t_k.get(t) {
+                Some(&t_k) if t_k != TAIL_T_K => tail_sound_speed(t_k) * 0.912_870_929_175_276_9,
+                _ => TAIL_SONIC,
+            };
+            self.tail_u[t] = (u_mean[t] + swing).min(sonic);
         }
         let mut jets = 0.0;
         let snd = &self.def.sound;
         if snd.flow_noise > 0.0
             && let Some((_, l)) = &self.listener
         {
-            let rho = crate::exhaust::tail_reference_density();
             let d = self.def.exhaust.jet_diameter();
-            for ((jet, u), r) in self.jets.iter_mut().zip(&self.tail_u).zip(l.distances()) {
+            for (t, ((jet, u), r)) in self
+                .jets
+                .iter_mut()
+                .zip(&self.tail_u)
+                .zip(l.distances())
+                .enumerate()
+            {
+                // the jet of the gas this tail lets out (its density sets the mixing noise)
+                let rho = tail_density(self.tail_t_k.get(t).copied().unwrap_or(TAIL_T_K));
                 jets += jet.step(*u, d, rho, *r, dt);
             }
             jets *= snd.flow_noise;
@@ -4821,14 +5067,10 @@ mod tests {
                         "{}: airway {tube_diameter_m} m",
                         d.name
                     );
-                    // as deep as the rule's can allows, never deeper than measured; the flat-plane
-                    // V8's rear can is main's ((225.6 − 65) / 2 = 80.3 mm deep), kept over its
-                    // firing-order trough (`with_packed_rear_box`, the user, 2026-12-02)
+                    // as deep as the rule's can allows, never deeper than measured
                     let depth = 0.5 * (diameter_m - tube_diameter_m);
-                    let mains_rear_can =
-                        d.name == EngineDef::flatplane_v8().name && (depth - 0.0803).abs() < 1e-9;
                     assert!(
-                        mains_rear_can || (depth > 0.005 && depth < 0.0417 + 1e-4),
+                        depth > 0.005 && depth < 0.0417 + 1e-4,
                         "{}: packed {depth} m",
                         d.name
                     );
@@ -5133,34 +5375,116 @@ mod tests {
     }
 
     #[test]
-    fn the_flatplanes_road_exhaust_keeps_mains_packed_rear_box() {
-        // main's presets/v8-flatplane.yaml (before the lined chamber, 2026-12-02): the rear box a
-        // packed straight-through can, Ø 225.6 mm, 0.45 m, on the 65 mm tail pipe
-        use crate::exhaust::Segment;
+    fn the_flatplanes_ecu_ramps_a_lift_over_one_driveline_shuffle() {
+        // drive-by-wire (the 458's), its load-change damping ramps the torque down over one
+        // period of the car's driveline shuffle: a linear ramp of length T has no energy at 1/T,
+        // so the shunt mode is not kicked (VehicleDef::shuffle_hz)
         let d = EngineDef::flatplane_v8();
-        let rear = &d.exhaust.after_collector[d.exhaust.after_collector.len() - 2];
-        match *rear {
-            Segment::Muffler {
-                length_m,
-                diameter_m,
-                tube_diameter_m,
-                lining_m,
-                packing_resistivity,
-                packing_porosity,
-            } => {
-                assert_eq!((length_m, diameter_m), (0.45, 0.2256));
-                assert_eq!((tube_diameter_m, lining_m), (0.065, 0.0));
-                assert_eq!((packing_resistivity, packing_porosity), (16000.0, 0.95));
-            }
-            ref other => panic!("rear box {other:?}"),
+        assert!(
+            (d.tip_out_s * d.vehicle.shuffle_hz - 1.0).abs() < 1e-9,
+            "{}",
+            d.tip_out_s
+        );
+    }
+
+    #[test]
+    fn the_flatplanes_four_valves_are_two_pairs() {
+        // the F136 has four valves a cylinder: two inlets and two exhausts, each pair with its
+        // own curtain. Their seats as the lumped valves had them (50 and 43 mm of one valve's
+        // area: 35.4 and 30.4 mm each), now two of each
+        let d = EngineDef::flatplane_v8();
+        for (v, lumped) in [(d.intake_valve, 0.050), (d.exhaust_valve, 0.043)] {
+            assert_eq!(v.count, 2);
+            assert!(
+                (v.diameter_m * 2f64.sqrt() - lumped).abs() < 1e-4,
+                "{}",
+                v.diameter_m
+            );
+        }
+    }
+
+    #[test]
+    fn the_flatplanes_cams_close_their_overlap_without_load() {
+        // the F136 phases both camshafts continuously (Ferrari 458 Italia press kit): with the
+        // pedal down its valves keep the timing they had fixed (inlet opens 20° before TDC,
+        // exhaust shuts 30° after: 50° of overlap); released, the ECU parks the inlet cam late
+        // and turns the exhaust cam early so the two no longer overlap (minimal overlap at low
+        // load: Bosch, *Gasoline Engine Management*, 2015), and the manifold's vacuum no longer
+        // draws the exhaust back through the chamber on overrun
+        let d = EngineDef::flatplane_v8();
+        let (ip, ep) = (d.intake_phaser.unwrap(), d.exhaust_phaser.unwrap());
+        for rpm in [1000.0, 4000.0, 9000.0] {
+            let open = d.intake_valve.open_deg - ip.target(rpm, 1.0);
+            let shut =
+                d.exhaust_valve.open_deg + d.exhaust_valve.duration_deg - ep.target(rpm, 1.0);
+            assert_eq!((open, shut), (340.0, 390.0), "full load at {rpm}");
+            let open = d.intake_valve.open_deg - ip.target(rpm, 0.0);
+            let shut =
+                d.exhaust_valve.open_deg + d.exhaust_valve.duration_deg - ep.target(rpm, 0.0);
+            assert!(
+                shut <= open,
+                "no load at {rpm}: exhaust shuts {shut}, inlet opens {open}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_458s_estimated_lengths_are_fitted_to_its_recording_within_30_percent() {
+        // fitted 2026-12-04 to the 458's exterior recording (sskfMHHMB0M): orders 1–10 at the
+        // listener at 7300 and 8700 rpm against the recording's, rms error 22.1 → 9.3 dB. The
+        // primaries 0.3473 m about twice the estimated spread (each held within its bound), the
+        // collectors 0.3053, the pipe to the catalyst 0.3703 and from it 0.3133, the bypass's open
+        // path 0.5014 (a plain pipe past the box), the tips 0.21; each within ±30 % of its
+        // estimate (0.45 m ± the spread, 0.3, 0.3466, 0.4466, 0.45, 0.3), the bound the user set
+        // for the fit (2026-12-03)
+        use crate::exhaust::Segment;
+        let x = EngineDef::flatplane_v8().exhaust;
+        let within = |got: f64, want: f64, estimate: f64| {
+            (got - want).abs() < 1e-4 && got >= 0.7 * estimate && got <= 1.3 * estimate
+        };
+        let spread = [0.016, -0.024, 0.006, 0.030, -0.012, -0.018, 0.022, -0.004];
+        let fitted = [
+            0.3789, 0.2998, 0.3592, 0.4066, 0.3236, 0.3117, 0.3908, 0.3394,
+        ];
+        assert_eq!(x.primary_length_deviation_m.len(), 8);
+        for (i, &d) in x.primary_length_deviation_m.iter().enumerate() {
+            let l = x.primary_length_m + d;
+            assert!(within(l, fitted[i], 0.45 + spread[i]), "primary {i}: {l} m");
         }
         assert!(
-            d.exhaust
-                .after_collector
-                .iter()
-                .all(|s| !matches!(s, Segment::Chamber { .. })),
-            "no lined chamber on the flat-plane V8's road exhaust"
+            within(x.collector_length_m, 0.3053, 0.3),
+            "{}",
+            x.collector_length_m
         );
+        let pipe = |s: &Segment| match *s {
+            Segment::Pipe { length_m, .. } => length_m,
+            _ => f64::NAN,
+        };
+        let path = &x.after_collector;
+        assert_eq!(path.len(), 3, "{path:?}");
+        assert!(within(pipe(&path[0]), 0.3703, 0.3466), "{path:?}");
+        assert!(within(pipe(&path[2]), 0.3133, 0.4466), "{path:?}");
+        let b = x.branch_bypass.as_ref().unwrap();
+        assert!(within(pipe(&b.open[0]), 0.5014, 0.45), "{:?}", b.open);
+        assert!(within(pipe(&b.tips[0]), 0.21, 0.3), "{:?}", b.tips);
+    }
+
+    #[test]
+    fn the_flatplanes_exhaust_runs_at_its_gas_temperature() {
+        // its finite-volume exhaust's paths take the hot gas's speed of sound, not a fixed one
+        // (2026-12-03: at the fixed 500 m/s — 622 K — the 458's bank order 2 sank 20 dB under
+        // order 4 at 8700 rpm, where the car's own recordings hold it dominant)
+        let x = EngineDef::flatplane_v8().exhaust;
+        assert!(x.gas_temperature && x.fv_paths_gas_temperature);
+    }
+
+    #[test]
+    fn the_lfas_waveguide_follows_its_gas_and_its_fv_paths_keep_their_fit() {
+        // the LFA's approved waveguide runs at its gas's temperature (chosen by ear,
+        // 2026-10-31); its orders were fitted with the FV paths at the fixed C_TAIL (on Ultra),
+        // where they stay until refitted hot
+        let x = EngineDef::lfa_v10().exhaust;
+        assert!(x.gas_temperature && !x.fv_paths_gas_temperature);
     }
 
     #[test]
@@ -5168,8 +5492,9 @@ mod tests {
         // 458 Italia owners hear the valves engage at about 3000 rpm (FerrariChat, "458 - Can
         // someone explain the stock 458 Valve operation"; Race mode about 2500)
         // and only under heavy throttle, shutting again on a lift ("valves that stay open until
-        // you lift off the throttle"): half the pedal, an ESTIMATE of "heavy"
-        let d = EngineDef::flatplane_v8().with_458_exhaust();
+        // you lift off the throttle"): half the pedal, an ESTIMATE of "heavy". The preset itself
+        // carries the 458's exhaust (the user's ear, 2026-12-03: "suena muchísimo mejor")
+        let d = EngineDef::flatplane_v8();
         assert!(d.exhaust.merge.is_none());
         assert_eq!(
             d.exhaust
@@ -5177,19 +5502,24 @@ mod tests {
                 .map(|b| (b.open_rpm, b.open_throttle)),
             Some((3000.0, 0.5))
         );
-        // a mid-engined car's exhaust, each bank's rear box behind its valve, on FV pipes
+        // a mid-engined car's exhaust, each bank's rear box behind its valve, on FV pipes: the
+        // same parts in the same order, its catalyst and rear box as the rule makes them (the
+        // pipes' lengths fitted to the car's recording: `the_458s_estimated_lengths_are_...`)
         let path = crate::exhaust::mid_engine_exhaust(d.displacement_m3() / 2.0, 0.065);
-        assert_eq!(d.exhaust.after_collector, path[..3]);
+        let kind = |s: &crate::exhaust::Segment| std::mem::discriminant(s);
+        let kinds = |v: &[crate::exhaust::Segment]| v.iter().map(kind).collect::<Vec<_>>();
+        assert_eq!(kinds(&d.exhaust.after_collector), kinds(&path[..3]));
+        assert_eq!(d.exhaust.after_collector[1], path[1]);
         let b = d.exhaust.bank_bypass().unwrap();
-        assert_eq!((&b.closed[..], &b.tips[..]), (&path[3..4], &path[4..]));
+        assert_eq!(&b.closed[..], &path[3..4]);
+        assert_eq!(kinds(&b.tips), kinds(&path[4..]));
         assert_eq!(d.exhaust.model, ExhaustModel::Fv);
-        // its eight primaries as built, not identical: ±3 cm, the LFA's spread
+        // its eight primaries as built, not identical
         let dev = &d.exhaust.primary_length_deviation_m;
-        assert_eq!(dev.len(), 8);
-        let (lo, hi) = dev
-            .iter()
-            .fold((0.0f64, 0.0f64), |(l, h), &v| (l.min(v), h.max(v)));
-        assert_eq!((lo, hi), (-0.024, 0.030));
+        assert!(
+            dev.len() == 8 && dev.iter().any(|&v| v != dev[0]),
+            "{dev:?}"
+        );
     }
 
     #[test]
@@ -5299,6 +5629,7 @@ mod tests {
             duration_deg: 244.0,
             max_lift_m: 0.008_84,
             diameter_m: d.intake_valve.diameter_m,
+            count: 1,
             high: Some(crate::valve::CamLobe {
                 open_deg: ci - 140.0,
                 duration_deg: 280.0,
@@ -5310,6 +5641,7 @@ mod tests {
             duration_deg: 240.0,
             max_lift_m: 0.008_59,
             diameter_m: d.exhaust_valve.diameter_m,
+            count: 1,
             high: Some(crate::valve::CamLobe {
                 open_deg: ce - 139.0,
                 duration_deg: 278.0,
@@ -5942,7 +6274,10 @@ mod tests {
         // and lifted off: after the charges already injected (0.1 s, 5 cycles a cylinder at
         // 6000 rpm), nothing fires and nothing burns in the exhaust. With the port film it
         // fired 121 times and burnt 4.8 kJ in the exhaust over that second.
-        let mut e = Engine::new(EngineDef::honda_k20c1(), 3000.0, 1);
+        let mut d = EngineDef::honda_k20c1();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 3000.0, 1);
         let dt = 1.0 / 48_000.0;
         let c = |throttle| Controls {
             throttle,
@@ -6956,16 +7291,129 @@ mod tests {
         assert_relative_eq!(e.iac, IAC_MIN * 0.0055, max_relative = 1e-9);
     }
 
+    /// The inline-4 with an overrun cut-off delay, as the 458's ECU has.
+    fn inline4_with_cut_off_delay() -> EngineDef {
+        let mut d = EngineDef::inline4();
+        d.overrun_fuel_cut_delay_s = OVERRUN_FUEL_CUT_DELAY_S;
+        d
+    }
+
+    #[test]
+    fn in_neutral_a_lift_cuts_the_injection_at_once() {
+        // The delay is the ECU's load-change damping against the car's jolt (Honda, US 6907871:
+        // the drivability of a vehicle); with no gear in there is no jolt, and the 458's own
+        // recordings that fire on are lifts in gear. The inline-4 at 3000 rpm, pedal up in neutral.
+        let mut e = Engine::new(inline4_with_cut_off_delay(), 800.0, 1);
+        e.omega = rpm_to_rad_s(3000.0);
+        e.fuel_cutoffs(1.0, false, 0.01);
+        e.fuel_cutoffs(0.0, false, 0.01);
+        assert!(e.overrun_cut, "fired on in neutral");
+        assert_eq!(e.overrun_retard_deg(), 0.0);
+    }
+
+    #[test]
+    fn only_the_458_fires_on_after_a_lift() {
+        // An ECU's overrun cut-off delay is the car's own calibration: the 458's recordings fire on
+        // 0.4–0.6 s after a lift (`_csD0EgiWoQ`); no other preset has evidence of one, so theirs
+        // cut at once (audit 2026-12-07: a default delay put pops on every engine).
+        for d in [
+            EngineDef::single(),
+            EngineDef::inline4(),
+            EngineDef::honda_k20a(),
+            EngineDef::honda_k20a_tuned(),
+            EngineDef::honda_k20c1(),
+            EngineDef::subaru_ej25(),
+            EngineDef::mazda_renesis(),
+            EngineDef::mazda_13b_bridgeport(),
+            EngineDef::lfa_v10(),
+            EngineDef::crossplane_v8(),
+            EngineDef::vw_sdi(),
+            EngineDef::vw_tdi(),
+            EngineDef::default(),
+        ] {
+            assert_eq!(d.overrun_fuel_cut_delay_s, 0.0, "{}", d.name);
+        }
+        assert_eq!(EngineDef::flatplane_v8().overrun_fuel_cut_delay_s, 0.5);
+    }
+
+    #[test]
+    fn a_released_pedal_keeps_the_injection_through_the_cut_offs_delay() {
+        // The inline-4 at 3000 rpm, over its 1500 rpm cut-off, pedal up: the ECU fires on for its
+        // 0.5 s (Honda, US 6907871; Nissan US 4395984 and Fuji US 4870933 bracket it, 0.1–1.0 s)
+        let mut e = Engine::new(inline4_with_cut_off_delay(), 800.0, 1);
+        e.omega = rpm_to_rad_s(3000.0);
+        let dt = 0.01;
+        e.fuel_cutoffs(1.0, true, dt);
+        for _ in 0..49 {
+            e.fuel_cutoffs(0.0, true, dt);
+        }
+        assert!(!e.overrun_cut, "cut after 0.49 s");
+        e.fuel_cutoffs(0.0, true, dt);
+        e.fuel_cutoffs(0.0, true, dt);
+        assert!(e.overrun_cut, "still firing after 0.51 s");
+        // the pedal pressed again, the wait starts over (Nissan: a throttle reopened within the
+        // delay abandons the cut)
+        e.fuel_cutoffs(0.5, true, dt);
+        assert!(!e.overrun_cut);
+        for _ in 0..10 {
+            e.fuel_cutoffs(0.0, true, dt);
+        }
+        assert!(!e.overrun_cut, "the wait did not start over");
+        // a pedal never pressed (a start's flare over the cut-off speed): cut at once
+        let mut e = Engine::new(EngineDef::inline4(), 0.0, 1);
+        e.omega = rpm_to_rad_s(3000.0);
+        e.fuel_cutoffs(0.0, true, dt);
+        assert!(e.overrun_cut, "a start's flare fired on");
+    }
+
+    #[test]
+    fn through_the_cut_offs_delay_the_spark_is_retarded_and_the_idle_loop_waits() {
+        // The pedal up asks for no torque: the ECU takes away what the charges still hold with
+        // the spark (Bosch, *Gasoline Engine Management*, 2015, torque structure: "a rapid
+        // reduction in torque ... by retarding the ignition"), retarding it progressively (Honda,
+        // US 6907871) over OVERRUN_RETARD_RAMP_S to MAX_RETARD_DEG: 0.01 s in, a tenth of it. And the engine is on overrun, not idling: the idle loop holds its trim
+        // (left running at 5000 rpm it wound the bypass shut, and the flat-plane V8 stalled once
+        // its fuel came back after a blip)
+        let mut e = Engine::new(inline4_with_cut_off_delay(), 800.0, 1);
+        e.omega = rpm_to_rad_s(5000.0);
+        e.fuel_cutoffs(1.0, true, 0.01);
+        let before = e.iac_integral;
+        e.fuel_cutoffs(0.0, true, 0.01);
+        let first = e.overrun_retard_deg();
+        assert!(
+            (first - 0.1 * MAX_RETARD_DEG).abs() < 1e-9,
+            "retard {first}"
+        );
+        e.idle_control(0.01, &Controls::default());
+        assert_eq!(e.iac_integral, before, "the idle loop moved on overrun");
+        for _ in 0..10 {
+            e.fuel_cutoffs(0.0, true, 0.01);
+        }
+        assert_eq!(e.overrun_retard_deg(), MAX_RETARD_DEG);
+        // cut, nothing burns: nothing to retard
+        for _ in 0..60 {
+            e.fuel_cutoffs(0.0, true, 0.01);
+        }
+        assert!(e.overrun_cut);
+        assert_eq!(e.overrun_retard_deg(), 0.0);
+        // the pedal pressed, the driver asks for torque again
+        e.fuel_cutoffs(0.3, true, 0.01);
+        assert_eq!(e.overrun_retard_deg(), 0.0);
+    }
+
     #[test]
     fn the_cut_offs_switch_with_their_hysteresis() {
         // Inline-4: idle 800, cut-off 1500 → reactivation at min(800 + 300, 1500 − 100) = 1100;
         // redline 7000 → the limiter resumes at 6800.
         let at = |e: &mut Engine, rpm: f64, throttle: f64| {
             e.omega = rpm_to_rad_s(rpm);
-            e.fuel_cutoffs(throttle);
+            e.fuel_cutoffs(throttle, true, 1e-3);
             (e.overrun_cut, e.limiter_cut)
         };
-        let mut e = Engine::new(EngineDef::inline4(), 800.0, 1);
+        // the cut-off's delay has its own test: here it cuts at once
+        let mut d = EngineDef::inline4();
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 800.0, 1);
         assert_eq!(at(&mut e, 1200.0, 0.0), (false, false), "below the cut-off");
         assert_eq!(at(&mut e, 1600.0, 0.02), (false, false), "pedal pressed");
         assert_eq!(at(&mut e, 1600.0, 0.0), (true, false));
@@ -6977,7 +7425,9 @@ mod tests {
         assert_eq!(at(&mut e, 6790.0, 1.0), (false, false));
         assert_eq!(at(&mut e, 6900.0, 1.0), (false, false), "stays fuelled");
         // Single: idle 1200, cut-off 1500 → min(1500, 1400) = 1400
-        let mut e = Engine::new(EngineDef::single(), 1200.0, 1);
+        let mut d = EngineDef::single();
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 1200.0, 1);
         assert_eq!(at(&mut e, 1600.0, 0.0), (true, false));
         assert_eq!(at(&mut e, 1450.0, 0.0), (true, false));
         assert_eq!(at(&mut e, 1390.0, 0.0), (false, false));
@@ -7441,7 +7891,10 @@ mod tests {
         // 2026-10-30: the LFA's limiter and overrun cut-offs silenced all ten within 3 ms at
         // 9000 rpm, and their tail's mean flow collapsing that fast was heard as a thump at
         // every gear change).
-        let mut e = Engine::new(EngineDef::inline4(), 4000.0, 1);
+        let mut d = EngineDef::inline4();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 4000.0, 1);
         let on = Controls {
             throttle: 1.0,
             hold_rpm: Some(4000.0),
@@ -7739,7 +8192,10 @@ mod tests {
 
     #[test]
     fn the_primary_holds_products_under_power_and_air_after_a_fuel_cut() {
-        let mut e = Engine::new(EngineDef::inline4(), 4400.0, 1);
+        let mut d = EngineDef::inline4();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
+        let mut e = Engine::new(d, 4400.0, 1);
         let wot = Controls {
             throttle: 1.0,
             hold_rpm: Some(4400.0),
@@ -9182,6 +9638,55 @@ mod tests {
     }
 
     #[test]
+    fn a_drive_by_wire_ecu_eases_a_released_pedal() {
+        // load-change damping: the ECU's torque request falls from full to none over tip_out_s
+        // (0.2 s here) however fast the foot lifts, fuel and spark carrying on meanwhile; the
+        // plate then follows the request. 0.1 s after the lift: request 0.5, so the plate at 0.5
+        // and no overrun cut yet. Without it (0) the plate has shut in its own 0.1 s. It damps
+        // the driveline's shuffle, so it acts with the car coupled (a gear in, the clutch shut;
+        // Bosch, *Gasoline Engine Management*, torque structure: anti-jerk); in neutral there is
+        // no driveline to wind up and the plate shuts as without it
+        let run = |tip_out_s: f64, driveline_coupled: bool| {
+            let mut d = EngineDef::inline4();
+            d.tip_out_s = tip_out_s;
+            // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+            d.overrun_fuel_cut_delay_s = 0.0;
+            let mut e = Engine::new(d, 6000.0, 1);
+            let mut c = Controls {
+                throttle: 1.0,
+                hold_rpm: Some(6000.0),
+                driveline_coupled,
+                ..Controls::default()
+            };
+            run(&mut e, 0.2, &c);
+            c.throttle = 0.0;
+            run(&mut e, 0.1, &c);
+            (e.plate, e.overrun_cut)
+        };
+        let (plate, cut) = run(0.2, true);
+        assert!(
+            (plate - 0.5).abs() < 0.02 && !cut,
+            "plate {plate}, cut {cut}"
+        );
+        let (plate, cut) = run(0.0, true);
+        assert!(plate < 1e-9 && cut, "plate {plate}, cut {cut}");
+        let (plate, cut) = run(0.2, false);
+        assert!(plate < 1e-9 && cut, "in neutral: plate {plate}, cut {cut}");
+        // files written before it have none
+        let old: EngineDef = crate::config::from_str(
+            &crate::config::to_string(&EngineDef::inline4(), crate::config::Format::Yaml)
+                .unwrap()
+                .lines()
+                .filter(|l| !l.contains("tip_out_s"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            crate::config::Format::Yaml,
+        )
+        .unwrap();
+        assert_eq!(old.tip_out_s, 0.0);
+    }
+
+    #[test]
     fn the_throttle_plate_takes_a_tenth_of_a_second_to_open() {
         let mut e = Engine::new(EngineDef::inline4(), 3000.0, 1);
         for _ in 0..(0.05 / DT) as usize {
@@ -9345,6 +9850,8 @@ mod tests {
     fn a_film_of_no_time_constant_holds_no_fuel() {
         // τ = 0 disables the film: a cut delivers nothing at all
         let mut d = EngineDef::lfa_v10();
+        // the cut-off's delay has its own test: here the fuel stops as the pedal lifts
+        d.overrun_fuel_cut_delay_s = 0.0;
         d.intake.film_tau_s = 0.0;
         let mut e = Engine::new(d, 8000.0, 1);
         let hold = |throttle| Controls {
@@ -10039,6 +10546,55 @@ mod tests {
         assert!(
             port <= 1.02 * t_open,
             "port {port} K, cylinder at opening {t_open} K"
+        );
+    }
+
+    #[test]
+    fn the_fv_exhausts_designed_paths_take_the_engines_hot_gas() {
+        // the finite-volume exhaust with the gas temperature on: the engine hands it the ports'
+        // outflow temperature and the cycle's mean flows, as the waveguide's, and its designed
+        // path runs at that gas's speed of sound — at full load hot burnt gas, ≥ 800 K, so over
+        // √(1.4·287·800) = 567 m/s at the near end — where it ran at the fixed C_TAIL
+        let mut def = EngineDef::flatplane_v8();
+        def.exhaust.gas_temperature = true;
+        let mut e = Engine::new(def, 7000.0, 1);
+        let c = Controls {
+            throttle: 1.0,
+            hold_rpm: Some(7000.0),
+            ..Controls::default()
+        };
+        run(&mut e, 0.3, &c);
+        let near = e.fv.as_mut().unwrap().gas_sound_speeds()[0];
+        assert!(
+            near > 567.0 && near < crate::pipe_heat::sound_speed(e.cyl_port_k[0]),
+            "near end {near} m/s, port {} K",
+            e.cyl_port_k[0]
+        );
+    }
+
+    #[test]
+    fn the_exhausts_walls_start_at_the_first_fired_cycles_not_the_air() {
+        // a render starts with a warm engine: the walls settle where the gas of its first fired
+        // cycles holds them, not where the ports' placeholder (the air, before any cycle's
+        // mean stands) would. At full load the ports let out ≥ 800 K gas (above); the
+        // catalyst's monolith, settled there, hands it on within its loss to the air through
+        // its mat (≈ 42 W/(m²K) over ≈ 0.07 m² of can, ~2 kW against ṁc_p ≈ 120 W/K: ~20 K),
+        // and the pipes after it, their walls settled between the gas and the air, cool it by
+        // a few tens of K more: the tails let out ≥ 800 K. Settled at the air, the monolith
+        // would hand the tails the air's 300 K.
+        let mut def = EngineDef::flatplane_v8();
+        def.exhaust.gas_temperature = true;
+        let mut e = Engine::new(def, 7000.0, 1);
+        let c = Controls {
+            throttle: 1.0,
+            hold_rpm: Some(7000.0),
+            ..Controls::default()
+        };
+        run(&mut e, 0.3, &c);
+        let tails = e.fv.as_ref().unwrap().tail_temperatures().to_vec();
+        assert!(
+            !tails.is_empty() && tails.iter().all(|&t| t >= 800.0),
+            "tails at {tails:?} K"
         );
     }
 
@@ -11171,6 +11727,58 @@ mod tests {
     }
 
     #[test]
+    fn a_hotter_tail_lets_its_flow_out_faster() {
+        // continuity, ṁ = ρuA with ρ = p/(R·T) at the street's pressure: a slow jet's speed goes
+        // with the gas's absolute temperature. 0.02 kg/s through 50 mm (A = 1.9635e-3 m²) at
+        // 622.22 K: ṁRT/(pA) = 0.02·287·622.22/(101325·1.9635e-3) = 17.95 m/s; at twice the
+        // temperature 35.90 m/s. Choked, the jet leaves at c* = √(2γRT/(γ+1)): at 1000 K
+        // √(2·1.4·287·1000/2.4) = 578.65 m/s.
+        let losses = crate::exhaust::ExitLosses {
+            outlet_area: 1.963_495e-3,
+            friction: 0.0,
+            laminar: 0.0,
+        };
+        let (_, cool) = tail_exit(0.02, &losses, 622.22);
+        let (_, hot) = tail_exit(0.02, &losses, 2.0 * 622.22);
+        assert!((cool - 17.95).abs() < 0.1, "{cool} m/s");
+        assert!((hot - 35.90).abs() < 0.2, "{hot} m/s");
+        let (_, sonic) = tail_exit(5.0, &losses, 1000.0);
+        assert!((sonic - 578.65).abs() < 0.5, "{sonic} m/s");
+    }
+
+    #[test]
+    fn the_tail_jets_leave_at_the_gas_the_exhaust_lets_out() {
+        // with the gas temperature on, each tail lets out the gas the walls left (the FV
+        // exhaust's walk), and its jet leaves at that gas's speed: continuity at the street's
+        // pressure, u = ṁRT/(p·A) (the jet's own cooling, u²/2c_p ≈ 1 % of T at these speeds,
+        // inside 5 %)
+        let mut e = Engine::new(EngineDef::flatplane_v8(), 7000.0, 1);
+        let c = Controls {
+            throttle: 1.0,
+            hold_rpm: Some(7000.0),
+            ..Controls::default()
+        };
+        run(&mut e, 0.3, &c);
+        let temps = e.fv.as_ref().unwrap().tail_temperatures().to_vec();
+        assert!(
+            !temps.is_empty() && e.tail_t_k == temps,
+            "{:?} vs {temps:?}",
+            e.tail_t_k
+        );
+        let a = e.def.exhaust.exit_losses().outlet_area;
+        for t in 0..temps.len() {
+            let m = e.tail_mean_flow[t];
+            let want = m * crate::gas::R_AIR * temps[t] / (crate::units::ATM_PA * a);
+            let got = e.tail_u_mean[t];
+            assert!(
+                (got / want - 1.0).abs() < 0.05,
+                "tail {t}: {got} m/s for {want} m/s at {} K",
+                temps[t]
+            );
+        }
+    }
+
+    #[test]
     fn the_tail_exit_by_hand() {
         // Gas at c = 500 m/s: T = 500²/(1.4·287) = 622.22 K. Through a 50 mm outlet
         // (A = 1.9635e-3 m²) the choked flow from p₀ = 3 atm is
@@ -11181,21 +11789,24 @@ mod tests {
             friction,
             laminar,
         };
-        let (back, u) = tail_exit(0.967_11, &losses(0.0, 0.0));
+        let (back, u) = tail_exit(0.967_11, &losses(0.0, 0.0), TAIL_T_K);
         assert!((back / 202_650.0 - 1.0).abs() < 1e-3, "{back} Pa");
         assert!((u - 456.435).abs() < 0.05, "{u} m/s");
         // the pipes' friction and the catalyst's laminar resistance add at ρ = p₀/(R·T) =
         // 1.70222 kg/m³: 1000·m²/(2ρ) = 274.73 Pa and 1000·m/ρ = 568.15 Pa
-        let (with, _) = tail_exit(0.967_11, &losses(1000.0, 1000.0));
+        let (with, _) = tail_exit(0.967_11, &losses(1000.0, 1000.0), TAIL_T_K);
         assert!((with - back - 842.88).abs() < 1.0, "{} Pa", with - back);
         // subsonic: 1.1 atm behind the outlet passes (pr = 1/1.1, q = pr^(2/7) = 0.973136)
         // A·p₀/√(RT)·(pr/q)·√(7(1 − q)) = 0.209798 kg/s, leaving at √(2·c_p·T·(1 − q)) =
         // 183.249 m/s with 10 132.5 Pa behind it
-        let (back, u) = tail_exit(0.209_798, &losses(0.0, 0.0));
+        let (back, u) = tail_exit(0.209_798, &losses(0.0, 0.0), TAIL_T_K);
         assert!((back / 10_132.5 - 1.0).abs() < 1e-3, "{back} Pa");
         assert!((u - 183.249).abs() < 0.05, "{u} m/s");
         // no flow, no backpressure
-        assert_eq!(tail_exit(0.0, &losses(1000.0, 1000.0)), (0.0, 0.0));
+        assert_eq!(
+            tail_exit(0.0, &losses(1000.0, 1000.0), TAIL_T_K),
+            (0.0, 0.0)
+        );
     }
 
     #[test]
@@ -11208,7 +11819,7 @@ mod tests {
             laminar: 0.0,
         };
         for m in [1e-3, 0.05, 0.2, 0.4, 0.5, 0.6, 1.0, 3.0] {
-            let (back, _) = tail_exit(m, &losses);
+            let (back, _) = tail_exit(m, &losses, TAIL_T_K);
             let p0 = crate::units::ATM_PA + back;
             let through =
                 crate::gas::orifice_mass_flow(1.963_495e-3, p0, TAIL_T_K, crate::units::ATM_PA);
