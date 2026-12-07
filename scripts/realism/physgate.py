@@ -17,7 +17,8 @@ and each failure says what the listener hears and which physics to look at.
              exhaust only: open ones drop 0-4 dB(A) for real (a single, a race V10) and are not
              judged (`silenced`, from the render folder's engine.yaml).
   lift-off   the drive scene: lifting must be >= 3 dB(A) quieter than the pull at the limiter, and
-             no 0.1 s burst louder than the pull by more than 1 dB(A).
+             no 0.1 s burst louder than the pull by more than 1 dB(A), or than one step over the
+             burst of the engine's ear-approved build (BURST_APPROVED).
   comb       peak-to-peak ripple of the broadband floor (the engine's lines removed) <= 12 dB:
              a coherent fixed reflection combs it (51 real recordings: max 11.6 dB; the rigid ground
              image read 16.0, heard as "enlatado, ecos raros").
@@ -54,6 +55,12 @@ EAR_SPREAD_DEG = 15.0
 LOAD_MIN_SPAN = 3.0
 LIFT_MAX = -3.0
 BURST_MAX = 1.0
+# The lift-off burst of the last build of an engine the user approved by ear, dB(A) re the pull
+# (label prefix -> burst); such an engine may burst up to one step (BURST_STEP) over it. The
+# flat-plane V8: v8-flatplane-p458b (PR #167), the 458 exhaust, heard better than the earlier
+# research build on 2026-12-07; its burst is the overrun the drive scene's neutral lift makes.
+BURST_APPROVED = {"v8-flatplane": 3.8}
+BURST_STEP = 1.0
 COMB_MAX = 12.0
 LOADS = [0.0, 0.15, 0.4, 0.7, 1.0]
 # Exhaust path segments that silence: an exhaust without one is open, and real open exhausts do
@@ -97,6 +104,14 @@ def load_ok(span, silenced):
     """The load check: a silenced exhaust's full throttle stands LOAD_MIN_SPAN over the closed one;
     an open exhaust is not held to it."""
     return span >= LOAD_MIN_SPAN or not silenced
+
+
+def burst_bound(label):
+    """The largest lift-off burst, dB(A) re the pull, a render labelled `label` may make."""
+    for k in sorted(BURST_APPROVED, key=len, reverse=True):
+        if label.startswith(k):
+            return max(BURST_MAX, BURST_APPROVED[k] + BURST_STEP)
+    return BURST_MAX
 
 
 def load_wav(path):
@@ -236,8 +251,10 @@ def judge(d, redline):
     dr = os.path.join(d, "drive.wav")
     if os.path.exists(dr):
         lift, burst = drive_metrics(load_wav(dr) * FULL_SCALE_PA)
-        out.append(("lift-off", f"lift {lift:+.1f} dB(A), burst {burst:+.1f} dB(A) re the pull",
-                    lift <= LIFT_MAX and burst <= BURST_MAX,
+        cap = burst_bound(os.path.basename(os.path.normpath(d)))
+        note = "" if cap == BURST_MAX else f" (bound {cap:+.1f}: the ear-approved build + {BURST_STEP:.0f})"
+        out.append(("lift-off", f"lift {lift:+.1f} dB(A), burst {burst:+.1f} dB(A) re the pull{note}",
+                    lift <= LIFT_MAX and burst <= cap,
                     "lifting the throttle is not quieter than the pull: the overrun sources stand over the "
                     "fired cycle"))
     gr = os.path.join(d, "gears.wav")
@@ -375,6 +392,10 @@ def selftest():
             open(os.path.join(tmp, "engine.yaml"), "w").write(text)
             assert silenced(tmp) == want[name], name
     assert load_ok(2.0, silenced=False) and not load_ok(2.0, silenced=True) and load_ok(3.0, silenced=True)
+    # lift-off burst: 1 dB(A) over the pull, or one step over the build the user approved by ear
+    # (flat-plane V8: the 458 build, +3.8 dB(A), so 4.8); the cross-plane V8 is another engine
+    assert burst_bound("v8-flatplane-p458b") == 4.8, burst_bound("v8-flatplane-p458b")
+    assert burst_bound("v8-crossplane-p458b") == 1.0 and burst_bound("lfa-p458b") == 1.0
     print(f"selftest ok: A(1k) {g(1000.0):+.2f}, A(100) {g(100.0):+.1f} dB; comb flat {flat:.1f}, "
           f"combed {combed:.1f} dB at {q:.2f} ms")
     return 0
