@@ -265,7 +265,7 @@ engine:
     wall_reflection: 0.8
   exhaust_reverse_cd_ratio: 0.75
   overrun_fuel_cut_rpm: 1500.0
-  overrun_fuel_cut_delay_s: 0.5
+  overrun_fuel_cut_delay_s: 0.0
   tip_out_s: 0.0
   vehicle:
     name: Lexus LFA
